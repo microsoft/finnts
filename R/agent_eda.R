@@ -1580,7 +1580,9 @@ run_xreg_analysis <- function(input_data, combo_name, date_type, regressors, his
 #' Run all EDA functions per time series combo
 #'
 #' On Spark, each task runs several series one after another; see
-#' `spark_stage_batches()`. A failing series still stops the stage.
+#' `spark_stage_batches()`. Each series runs in its own `local()` scope, so
+#' its input data is released before the next series is read and a task holds
+#' one series' data at a time. A failing series still stops the stage.
 #'
 #' @param agent_info agent information list
 #' @param parallel_processing whether to use parallel processing
@@ -1660,7 +1662,9 @@ run_all_eda_per_combo <- function(agent_info,
   )
   freq_val <- freq_map[date_type] %||% 1
 
-  # submit tasks - each task runs all EDA functions for its series in turn
+  # submit tasks - each task runs all EDA functions for its series in turn,
+  # each series in its own local() scope so its data is released before the
+  # next series is read
   foreach::foreach(
     batch = combo_batches,
     .packages = packages,
@@ -1671,7 +1675,7 @@ run_all_eda_per_combo <- function(agent_info,
     .noexport = NULL
   ) %op%
     {
-      for (x in batch) {
+      for (x in batch) local({
       # read data once for all analyses
       input_data_full <- read_file(
         run_info = project_info,
@@ -1697,7 +1701,7 @@ run_all_eda_per_combo <- function(agent_info,
       run_outlier_analysis(input_data, combo_name, date_type, freq_val, project_info)
       run_seasonality_analysis(input_data, combo_name, date_type, freq_val, project_info)
       run_xreg_analysis(input_data_full, combo_name, date_type, regressors, hist_end_date, project_info)
-      }
+      })
     } %>%
     base::suppressWarnings() %>%
     base::suppressPackageStartupMessages()

@@ -143,8 +143,9 @@ spark_task_slots <- function() {
 #' stages run several series per task instead: contiguous groups, so at most
 #' four tasks per slot (`spark_task_slots()`). Callers run each group's series
 #' one after another with their usual per-series code, so outputs do not
-#' change. Without Spark, or when the slot count is unknown, every series keeps
-#' its own task.
+#' change. Each series runs in its own function or `local()` scope, so a task
+#' holds one series' data at a time. Without Spark, or when the slot count is
+#' unknown, every series keeps its own task.
 #'
 #' @param items The stage's series, as a vector or a list of jobs.
 #' @param parallel_processing The stage's `parallel_processing`.

@@ -80,10 +80,44 @@ test_that("short Spark stages keep one series per task when slots are unknown or
   expect_identical(spark_stage_batches(character(), "spark"), list())
 })
 
+# Finalizer for an EDA input probe: records `name` in `state$released` once
+# the probe is garbage-collected. Built here so the closure cannot reach the
+# probe and keep it alive.
+eda_release_recorder <- function(state, name) {
+  force(name)
+  function(probe) state$released <- c(state$released, name)
+}
+
+# Wrap read_file() so every input-data read first collects garbage and logs
+# which earlier series' inputs are already released (`state$reads`, one entry
+# per read: `read` before it and `released`), then tags the new data with a
+# list column holding a probe environment whose finalizer records its series.
+local_eda_release_probe <- function(state, .env = parent.frame()) {
+  real_read_file <- read_file
+  state$read <- character()
+  state$released <- character()
+  state$reads <- list()
+  testthat::local_mocked_bindings(
+    read_file = function(...) {
+      gc()
+      state$reads[[length(state$reads) + 1L]] <- list(read = state$read, released = state$released)
+      data <- real_read_file(...)
+      name <- unique(data$Combo)
+      probe <- new.env(parent = emptyenv())
+      reg.finalizer(probe, eda_release_recorder(state, name))
+      data$Probe <- rep(list(probe), nrow(data))
+      state$read <- c(state$read, name)
+      data
+    },
+    .package = "finnts", .env = .env
+  )
+}
+
 # Run the per-series EDA stage on six one-row-per-month input files with the
 # analyses replaced by a recorder. `fail` names a series whose analysis
-# errors. Returns the recording state.
-eda_stage_run <- function(parallel_processing, fail = NULL) {
+# errors; `probe = TRUE` adds local_eda_release_probe(). Returns the recording
+# state.
+eda_stage_run <- function(parallel_processing, fail = NULL, probe = FALSE) {
   agent_info <- artifact_test_agent(withr::local_tempdir())
   series <- paste0("S", 1:6)
   input_info <- agent_info$project_info
@@ -96,6 +130,7 @@ eda_stage_run <- function(parallel_processing, fail = NULL) {
   state <- new.env(parent = emptyenv())
   state$analysed <- character()
   local_sequential_spark(state)
+  if (probe) local_eda_release_probe(state)
   local_mocked_bindings(
     get_total_combos = function(...) hashes,
     get_finished_eda_combos = function(...) if (state$started) hashes else character(),
@@ -126,6 +161,17 @@ test_that("per-series EDA on Spark runs several series per task", {
 
   # a failing series still stops the stage
   expect_error(eda_stage_run("spark", fail = "S3"), "acf failed for S3")
+})
+
+test_that("batched EDA releases each series' inputs before reading the next", {
+  probed <- eda_stage_run("spark", probe = TRUE)
+  expect_identical(probed$tasks, 3L)
+  expect_length(probed$reads, 6L)
+  expect_setequal(probed$analysed, paste0("S", 1:6))
+  for (index in seq_along(probed$reads)) {
+    check <- probed$reads[[index]]
+    expect_setequal(check$released, check$read)
+  }
 })
 
 # Summarize six selected local runs; returns the consolidated summary and the
