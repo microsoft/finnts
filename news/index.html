@@ -23,7 +23,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9023</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9024</span>
       </span>
     </div>
 
@@ -100,9 +100,9 @@
     </div>
 
     <div class="section level2">
-<h2 class="page-header" data-toc-text="0.7.0.9023" id="finnts-0709023-development-version">finnts 0.7.0.9023 (DEVELOPMENT VERSION)<a class="anchor" aria-label="anchor" href="#finnts-0709023-development-version"></a></h2>
+<h2 class="page-header" data-toc-text="0.7.0.9024" id="finnts-0709024-development-version">finnts 0.7.0.9024 (DEVELOPMENT VERSION)<a class="anchor" aria-label="anchor" href="#finnts-0709024-development-version"></a></h2>
 <div class="section level3">
-<h3 id="improvements-0-7-0-9023">Improvements<a class="anchor" aria-label="anchor" href="#improvements-0-7-0-9023"></a></h3>
+<h3 id="improvements-0-7-0-9024">Improvements<a class="anchor" aria-label="anchor" href="#improvements-0-7-0-9024"></a></h3>
 <ul><li>
 <code><a href="../reference/create_custom_model.html">create_custom_model()</a></code> creates reusable local/global forecasting models from business rules, validated against worked examples.
 <ul><li>Approval is manual in interactive sessions or automatic.</li>
@@ -144,14 +144,93 @@
 <li>Simple model averages are computed up to 50 times faster, with identical results.</li>
 <li>
 <code><a href="../reference/prep_data.html">prep_data()</a></code> on Spark no longer preps partial series to infer its output columns, skipping one Spark job.</li>
+<li>On mounted Spark storage, several Agent steps use up to 16 driver workers instead of one series at a time.
+<ul><li>These are best-run logging, global-model finalization and final local forecast reads.</li>
+<li>In a 1,000-series Synapse test these steps took 1-5 ms per series instead of 56-352 ms.</li>
+<li>Saved files are unchanged.</li>
+</ul></li>
+<li>Small CSV files are read and written with fewer <code>vroom</code> threads, which is faster on many-core machines; files are unchanged.
+<ul><li>Setting the <code>VROOM_THREADS</code> environment variable keeps <code>vroom</code>’s own thread choice.</li>
+</ul></li>
+<li>Each Agent series, and the global search, lists its run logs once at the start instead of after every iteration.
+<ul><li>Later iterations read their own run logs by exact path, so reasoning sees the same history, including rejected iterations.</li>
+<li>Blob and OneDrive storage keep listing on every iteration.</li>
+</ul></li>
+<li>
+<code><a href="../reference/iterate_forecast.html">iterate_forecast()</a></code> now gets series names from input file names and saved EDA results instead of reading every input file.
+<ul><li>Only input files whose series EDA doesn’t name are read. Series names that look numeric, such as <code>"001"</code>, stay text.</li>
+</ul></li>
+<li>A restarted <code><a href="../reference/iterate_forecast.html">iterate_forecast()</a></code> finishes a global iteration that was cut off after training, instead of training it again.
+<ul><li>The iteration keeps its run name and counts toward <code>max_iter</code>.</li>
+<li>It writes the run-log values and best-run records it would have written had it not been cut off.</li>
+<li>It is resumed only with the same <code>seed</code> and only if its settings are still valid.</li>
+<li>Otherwise, or if finishing it fails, a new iteration starts as before.</li>
+<li>Agent runs with custom models start a new iteration, as before.</li>
+</ul></li>
+<li>Model training and <code><a href="../reference/update_forecast.html">update_forecast()</a></code> refits are faster, with identical forecasts and saved models.
+<ul><li>Models without hyperparameters, such as <code>snaive</code> and <code>arima</code>, are checked on validation splits one at a time.</li>
+<li>They stop at the first split that fits, instead of being fitted on all of them.</li>
+<li>Multistep xgboost tuning and back-test fits skip xgboost’s per-round training-set evaluation.</li>
+<li>Multistep xgboost no longer warns when <code>min_n</code> exceeds the training rows.</li>
+<li>Tuning and back-tests compute only RMSE; <code>yardstick</code>, already installed with tune, is now a direct dependency.</li>
+<li>Stationary forecasts are undifferenced with vector operations, and global models split their forecasts by series once.</li>
+</ul></li>
+<li>Agent iterations read less after each forecast run, with the same results.
+<ul><li>A local iteration no longer lists the <code>forecasts</code> folder for condensed files, which a one-series run never has.</li>
+<li>A global iteration reads its forecasts for all series once instead of twice.</li>
+</ul></li>
+<li>
+<code>summarize_models()</code> reads each global run’s model file and summarizes its models once, not once per series that run won.
+<ul><li>For those series, chronos2 permutation importance is now one shared draw per global run, not one per series.</li>
+<li>All other summary values are unchanged.</li>
+</ul></li>
+<li>On Spark, the EDA, best-model selection and model summary stages run several series per task instead of one.
+<ul><li>This saves the 10 to 14 s each new task spends loading packages.</li>
+<li>Tasks are capped at four per Spark slot (<code>spark.executor.cores</code> per executor times the executor count).</li>
+<li>Without <code>spark.executor.cores</code>, as on Databricks, each series keeps its own task. Outputs are unchanged.</li>
+</ul></li>
 <li>Drops the <code>plyr</code> and <code>gtools</code> dependencies; average model IDs and combined CSV reads are unchanged.</li>
 <li>Automatic MARS tuning skips exhaustive pruning, which can exceed 15 minutes per fit; MARS grids and forecasts change once.
 <ul><li>Saved runs keep their chosen pruning when <code><a href="../reference/update_forecast.html">update_forecast()</a></code> refits without retuning.</li>
 </ul></li>
 </ul></div>
 <div class="section level3">
-<h3 id="bug-fixes-0-7-0-9023">Bug Fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-7-0-9023"></a></h3>
-<ul><li>Models failing on every validation or back-test split now report the underlying error, not a missing <code>.pred</code> column.</li>
+<h3 id="bug-fixes-0-7-0-9024">Bug Fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-7-0-9024"></a></h3>
+<ul><li>
+<code><a href="../reference/prep_data.html">prep_data()</a></code> no longer stops with “need at least two non-NA values to interpolate” when cleaning sparse series.
+<ul><li>This happened when <code>clean_outliers</code> and <code>clean_missing_values</code> were both <code>TRUE</code> and a series had fewer than two observed values.</li>
+<li>That series keeps its uncleaned target in <code>Target_Original</code>, as other columns with too few values already did.</li>
+<li>Other series are unchanged.</li>
+</ul></li>
+<li>Agent run metadata, from <code><a href="../reference/get_best_agent_run.html">get_best_agent_run()</a></code> and the saved <code>run_metadata</code>, now keeps every series’ settings as written.
+<ul><li>Previously a setting used by few series, such as <code>lag_periods = "1---2"</code>, could be saved as <code>NA</code> or <code>TRUE</code>.</li>
+<li>This happened because column types were guessed from a sample of series.</li>
+<li>Runs without such values save identical files.</li>
+</ul></li>
+<li>Final Agent forecasts and hierarchical reconciliation now use each series’ iteration recorded in the saved <code>run_metadata</code>.
+<ul><li>Previously a best-run record changed after the metadata was saved could make the forecast come from a different iteration.</li>
+<li>These steps no longer list the project’s logs folder.</li>
+</ul></li>
+<li>On Spark, each Agent series task now receives only the settings it needs.
+<ul><li>Previously every task also carried the global search’s results, EDA and best-run tables.</li>
+<li>On large runs this could reach gigabytes and fail with a <code>writeBin ... ignoring SIGPIPE</code> error.</li>
+</ul></li>
+<li>When Spark re-runs a finished Agent series task, such as after losing cached results, it now stops without repeating work.
+<ul><li>Previously a series could run more than <code>max_iter</code> iterations.</li>
+<li>Previously an update series repeated its reads and preparation checks before reusing its saved update.</li>
+<li>A series whose best model is a global model missing the accuracy goal still counts its saved iterations, as before.</li>
+</ul></li>
+<li>On Spark and <code>local_machine</code>, an Agent series whose R process crashes no longer stops <code><a href="../reference/iterate_forecast.html">iterate_forecast()</a></code> or <code><a href="../reference/update_forecast.html">update_forecast()</a></code> at once.
+<ul><li>Examples are a segfault in a model’s compiled code, or the operating system ending the process for lack of memory.</li>
+<li>Each series runs in its own process.</li>
+<li>A crash is reported with the series, its iteration and step, and the reason.</li>
+<li>The series then runs again after its completed iterations, up to 4 attempts.</li>
+<li>After 4 crashes the run stops with that message.</li>
+<li>Refits with previous settings instead fall back to default inputs like other failed series; custom-model runs stop.</li>
+<li>On <code>local_machine</code>, Agent series each start a fresh R process (a few seconds) instead of reusing a worker pool.</li>
+<li>Sequential runs and saved files are unchanged.</li>
+</ul></li>
+<li>Models failing on every validation or back-test split now report the underlying error, not a missing <code>.pred</code> column.</li>
 <li>Grouped hierarchical forecasts now reconcile when a combo variable has missing (blank) values.
 <ul><li>Missing values form the <code>"NA"</code> group already used in combo and hierarchy names, so series names and hashes are unchanged.</li>
 <li>A combo column with both missing values and literal <code>"NA"</code> text now errors instead of merging them.</li>
@@ -290,7 +369,7 @@
 <li>Inner parallel pools now start on a free port, so concurrent Spark tasks no longer fail on port clashes.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="breaking-changes-0-7-0-9023">Breaking Changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-7-0-9023"></a></h3>
+<h3 id="breaking-changes-0-7-0-9024">Breaking Changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-7-0-9024"></a></h3>
 <ul><li>Requires R 4.1 and tune 2.0.1 or later; minimum dials, parsnip, recipes, rsample and workflows versions also rise.</li>
 <li>Adds <code>future</code>, <code>future.apply</code> and <code>parallelly</code> imports; all were already installed through existing dependencies.</li>
 <li>Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.</li>

@@ -38,7 +38,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9023</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9024</span>
       </span>
     </div>
 
@@ -569,6 +569,13 @@ repeating past future-quality checks.</li>
 otherwise iterates up to <code>max_iter</code>. A soft warning does not
 impose another stopping veto, while hard-invalid or incomplete results
 cannot count as success.</li>
+<li>If a run stops after a global iteration finished training but before
+it was recorded (for example a timeout during model selection), calling
+<code><a href="../reference/iterate_forecast.html">iterate_forecast()</a></code> again with the same <code>seed</code>
+finishes that iteration under its own run name instead of training it
+again; it counts toward <code>max_iter</code>. If its settings are no
+longer valid or finishing it fails, Finn starts a new iteration instead.
+Agent runs with custom models start a new iteration, as before.</li>
 </ul>
 <p>Reconciliation uses the selected forecasts and backtest residuals,
 not retained quality rankings. Incomplete selection retries rebuild

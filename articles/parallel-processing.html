@@ -38,7 +38,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9023</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9024</span>
       </span>
     </div>
 
@@ -196,6 +196,25 @@ request quotas and CLI startup costs when choosing concurrency; a
 driver-local executable path or login is not automatically available on
 a Spark cluster. See the <a href="ai-agent.html">AI Agent vignette</a>
 for setup and data handling requirements.</p>
+<p>With <code>parallel_processing</code> set to “spark” or
+“local_machine”, <code><a href="../reference/iterate_forecast.html">iterate_forecast()</a></code> and
+<code><a href="../reference/update_forecast.html">update_forecast()</a></code> run each time series in its own R
+process: a forked child of the Spark task’s R worker, or a fresh R
+process on your machine. If that process crashes, for example from a
+segfault in a model’s compiled code or because the operating system
+ended it for lack of memory, Finn reports the series, the iteration and
+step it was on, and the reason, then runs the series again after its
+completed iterations, up to four attempts in total. After the fourth
+crash the run stops with that message; a series refitted with its
+previous settings in <code><a href="../reference/update_forecast.html">update_forecast()</a></code> is instead
+re-forecast with default inputs, like other failed series. On Spark,
+each series’ messages are first written to a small file in the Spark
+task’s working folder, then copied to the executor log; on Synapse, YARN
+removes that folder when the Spark application ends. On a local machine,
+starting a fresh R process for each time series takes a few seconds.
+Sequential runs (<code>parallel_processing = NULL</code>) run every
+series in your R session, where a crash ends the session; running the
+same call again resumes from the completed iterations.</p>
 </div>
 <div class="section level2">
 <h2 id="within-azure-using-spark">Within Azure using Spark<a class="anchor" aria-label="anchor" href="#within-azure-using-spark"></a>
