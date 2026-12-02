@@ -1,6 +1,6 @@
 Package: finnts
 Title: Microsoft Finance Time Series Forecasting Framework
-Version: 0.7.0.9024
+Version: 0.7.0.9025
 Authors@R: 
     c(person(given = "Mike",
            family = "Tokic",
@@ -40,7 +40,7 @@ Imports:
     foreach,
     forecast,
     fs,
-    future (>= 1.33.0),
+    future (>= 1.67.0),
     future.apply,
     generics,
     glue, 

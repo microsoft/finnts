@@ -1,4 +1,4 @@
-# finnts 0.7.0.9024 (DEVELOPMENT VERSION)
+# finnts 0.7.0.9025 (DEVELOPMENT VERSION)
 
 ## Improvements
 
@@ -73,6 +73,10 @@
 
 ## Bug Fixes
 
+- Global models trained with `inner_parallel = TRUE` no longer run out of memory with `future` 1.76.0 to 1.82.0.
+  - Those versions made every tuning task send its worker extra copies of the task's data, several GB per task for large global models.
+  - Worker pools now turn this off; forecasts are unchanged.
+  - finnts now requires `future` 1.67.0 or later; earlier versions send similar copies.
 - `prep_data()` no longer stops with "need at least two non-NA values to interpolate" when cleaning sparse series.
   - This happened when `clean_outliers` and `clean_missing_values` were both `TRUE` and a series had fewer than two observed values.
   - That series keeps its uncleaned target in `Target_Original`, as other columns with too few values already did.

@@ -175,6 +175,8 @@ par_future_state <- new.env(parent = emptyenv())
 #' registered future plan (or mirai daemons). Registering the pool foreach
 #' already uses lets `tune_grid()` and `fit_resamples()` run on the same
 #' workers, so inner parallelism needs no second pool or extra memory.
+#' The plan turns off future's per-future worker `gc()` calls, which would
+#' otherwise send each future's data to its worker several more times.
 #' A registration left by an earlier error is restored first, so the saved
 #' caller plan is never a stale finnts pool.
 #'
@@ -185,7 +187,11 @@ par_future_state <- new.env(parent = emptyenv())
 #' @noRd
 par_future_register <- function(cl) {
   par_future_restore()
-  previous <- future::plan(future::cluster, workers = cl)
+  # future 1.76.0-1.82.0 default cluster plans to gc = TRUE: before and after every
+  # future the worker gets gc() closures whose environments hold the future, its
+  # globals and its creation frame, several GB per tune future for large global
+  # models (futureverse/future#852).
+  previous <- future::plan(future::cluster, workers = cl, gc = FALSE)
   par_future_state$cluster <- cl
   par_future_state$previous <- previous
   invisible(cl)
