@@ -55,6 +55,52 @@ has_completed_iteration_target <- function(best_run_tbl, max_iter) {
   )
 }
 
+#' Stop when project settings changed under an existing Agent version
+#'
+#' A project overwrite can change its calendar or weekly output while an Agent
+#' version is resumed with the same run ID. New iterations would then be
+#' prepared and finalized differently from the version's recorded ones, so
+#' their accuracy could not be compared. Uses the iteration run logs already
+#' loaded by [load_run_results()]; no reads.
+#'
+#' @param agent_info Agent info whose `project_info` holds the current
+#'   settings and whose `agent_version` names the version being resumed.
+#' @param previous_runs History from [load_run_results()], or
+#'   `"No Previous Runs"`.
+#'
+#' @return `TRUE` invisibly when the version has no recorded iteration or the
+#'   earliest one used the current `date_type`, `fiscal_year_start` and
+#'   `weekly_to_daily` (fields an older log lacks are not compared). Otherwise
+#'   stops with the changed values and how to proceed.
+#' @noRd
+check_agent_project_settings <- function(agent_info, previous_runs) {
+  logs <- attr(previous_runs, "run_logs")
+  if (!is.data.frame(logs) || !nrow(logs) || !"agent_version" %in% names(logs)) {
+    return(invisible(TRUE))
+  }
+  version <- suppressWarnings(as.numeric(logs$agent_version))
+  logs <- logs[!is.na(version) & version == as.numeric(agent_info$agent_version), , drop = FALSE]
+  if (!nrow(logs)) {
+    return(invisible(TRUE))
+  }
+  project <- agent_info$project_info
+  changed <- character()
+  for (field in c("date_type", "fiscal_year_start", "weekly_to_daily")) {
+    if (!field %in% names(logs) || is.null(project[[field]])) next
+    saved <- as.character(logs[[field]][[1]])
+    current <- as.character(project[[field]])
+    if (length(saved) == 1L && !is.na(saved) && !identical(saved, current)) {
+      changed <- c(changed, paste0(field, " (", saved, " -> ", current, ")"))
+    }
+  }
+  if (length(changed)) {
+    stop("Project settings changed since Agent version ", agent_info$agent_version,
+      " started: ", paste(changed, collapse = ", "), ". Restore the original project settings ",
+      "or start a new Agent version with set_agent_info(overwrite = TRUE).", call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
 resolve_agent_global_forecast_approaches <- function(agent_info, eda_results) {
   required_columns <- c("Analysis_Type", "Metric", "Value")
   if (!is.data.frame(eda_results) ||
@@ -132,6 +178,17 @@ resolve_agent_global_forecast_approaches <- function(agent_info, eda_results) {
 #'   reconciliation do not require retained source-node quality rankings. Final
 #'   reconciliation publishes the selected mixture without future-quality scoring,
 #'   whole-set fallback, or extra refitting.
+#'
+#'   A series' later iterations copy each model an earlier iteration of the same
+#'   Agent version trained on identical inputs (its saved forecasts and fit)
+#'   instead of training it again, then select from the full requested pool as
+#'   usual. Results match a full rerun; foundation-model outputs are those of
+#'   the earlier call. Custom models are copied while their raw `C1` inputs are
+#'   unchanged (built-in preprocessing doesn't reach them; `clean_missing_values`
+#'   does). Global iterations and weekly projects that convert forecasts to
+#'   daily always train every model. Set
+#'   `options(finnts.agent_model_reuse = FALSE)` before calling to train every
+#'   model in every iteration.
 #'
 #'   Custom pools enrolled by [set_agent_info()] constrain every proposal to
 #'   approved models and original-scale R1 settings, plus the raw C1 recipe. Missing proposal fields
@@ -262,6 +319,10 @@ iterate_forecast <- function(agent_info,
   }
 
   agent_info$max_iter <- max_iter
+  # in memory only: whether local iterations may copy models an earlier
+  # iteration trained on identical inputs (internal kill switch, read once so
+  # it reaches series workers where driver options are not set)
+  agent_info$model_reuse <- isTRUE(getOption("finnts.agent_model_reuse", TRUE))
 
   # run exploratory data analysis
   # check if eda data already exists
@@ -333,6 +394,8 @@ iterate_forecast <- function(agent_info,
 
         max_iter_adj <- max_iter - prev_run_count
       }
+
+      check_agent_project_settings(agent_info, previous_runs)
 
       if (max_iter_adj > 0) {
         if (max_iter_adj < max_iter) {
@@ -756,6 +819,8 @@ agent_local_series_task <- function(item, context) {
 
     max_iter_adj <- max_iter - prev_run_count
   }
+
+  check_agent_project_settings(agent_info_lean, previous_runs)
 
   if (max_iter_adj > 0) {
     if (max_iter_adj < max_iter) {
@@ -1486,7 +1551,8 @@ fcst_agent_workflow <- function(agent_info,
         parallel_processing = parallel_processing,
         inner_parallel      = inner_parallel,
         num_cores           = num_cores,
-        seed                = seed
+        seed                = seed,
+        run_history         = "{ctx$reason_history$previous_run_results}"
       ),
       branch = use_checked_forecast
     ),
@@ -1651,6 +1717,23 @@ global_run_prefix <- function(agent_info) {
   paste0("agent_", agent_info$run_id, "_", hash_data("all"), "_")
 }
 
+#' Whether a child run is an Agent iterate iteration
+#'
+#' Iterations are named `agent_<run_id>_<scope>_<YYYYmmddTHHMMSSZ>_<n>`, with a
+#' UTC timestamp and a zero-based iteration counter. Forecast update children
+#' share the run ID but end in the series hash, a hash of the previous best
+#' global run, or `_default`, and hold refits of earlier winners rather than
+#' a freshly tuned iteration. Restart and model-reuse decisions that must only
+#' see iterations use this test.
+#'
+#' @param run_name Character vector of child run names.
+#'
+#' @return Logical vector, TRUE for iterate iteration names. No I/O.
+#' @noRd
+is_agent_iterate_run <- function(run_name) {
+  grepl("_[0-9]{8}T[0-9]{6}Z_[0-9]+$", as.character(run_name))
+}
+
 #' Find a global iteration that was cut off after training
 #'
 #' A global iteration is recorded (counted by [load_run_results()]) only by
@@ -1659,7 +1742,9 @@ global_run_prefix <- function(agent_info) {
 #' (for example a Synapse timeout) leaves a run whose 1.5 to 2 hours of
 #' training a restart would redo. This finds the run to resume: the latest
 #' run of this Agent run that has no recorded result (`agent_version` is
-#' missing), whose run log has every value [train_models()] writes when
+#' missing), is an iterate iteration ([is_agent_iterate_run()]; an
+#' interrupted forecast update's global child is not), whose run log has every
+#' value [train_models()] writes when
 #' training finishes, that was created after the latest recorded iteration of
 #' this run (an older one was superseded), and that trained with `seed`, which
 #' training compares with its run log.
@@ -1737,7 +1822,10 @@ find_resumable_global_run <- function(agent_info, run_log_paths, previous_runs, 
 
   created <- as_time(logs$created)
   unrecorded <- if ("agent_version" %in% names(logs)) is.na(logs$agent_version) else rep(TRUE, nrow(logs))
+  # an interrupted forecast update leaves an unrecorded global child under the
+  # same prefix; only iterate iterations can be resumed as one
   eligible <- startsWith(as.character(logs$run_name), prefix) & unrecorded &
+    is_agent_iterate_run(logs$run_name) &
     stats::complete.cases(as.data.frame(logs)[trained_columns]) &
     suppressWarnings(as.numeric(logs$seed)) %in% as.numeric(seed) &
     !is.na(created) & (if (is.null(latest_recorded)) TRUE else created > latest_recorded)
@@ -1841,6 +1929,9 @@ resume_global_run_inputs <- function(agent_info, run_log, previous_run_results) 
 #'   (at the refresh or finalize step), or `ctx` unchanged.
 #' @noRd
 resume_global_iteration <- function(agent_info, workflow, ctx, resume_run) {
+  if (!is_agent_iterate_run(resume_run$run_name[[1]])) {
+    return(ctx)
+  }
   inputs <- resume_global_run_inputs(agent_info, resume_run, ctx$reason_history$previous_run_results)
   if (is.null(inputs)) {
     return(ctx)
@@ -2833,6 +2924,11 @@ reject_saved_default_forecasts <- function(run_info, run_log, combos, global) {
 #'   `single_series_project` (its project holds one series, so forecast reads
 #'   skip the condensed-file listing), and a global run carries the forecast its
 #'   output check read as `checked_forecast`, for `use_checked_forecast()`.
+#'   A local iteration also passes `model_reuse` (from
+#'   [plan_agent_model_reuse()]) to [train_models()], which copies models an
+#'   earlier iteration of the same version trained on identical inputs instead
+#'   of training them again. It is cleared before finalization, so Spark tasks
+#'   never serialize it, and is not returned.
 #'
 #' @param agent_info A list containing agent information including project info and run ID.
 #' @param inputs A list of inputs for the forecasting run.
@@ -2842,6 +2938,10 @@ reject_saved_default_forecasts <- function(run_info, run_log, combos, global) {
 #' @param inner_parallel Logical indicating if inner parallel processing should be used.
 #' @param num_cores Number of cores to use for parallel processing. If NULL, defaults to the number of available cores.
 #' @param seed An integer seed for reproducibility. Default is 123.
+#' @param run_history The workflow's formatted run history from
+#'   [load_run_results()], whose `run_logs` attribute names earlier iterations
+#'   that may supply models; `NULL` (default reforecasts, updates) disables
+#'   reuse.
 #'
 #' @return A list containing the run information including project name, run name, storage object, path, data output, and object output.
 #' @noRd
@@ -2852,7 +2952,8 @@ submit_fcst_run <- function(agent_info,
                             parallel_processing = NULL,
                             inner_parallel = FALSE,
                             num_cores = NULL,
-                            seed = 123) {
+                            seed = 123,
+                            run_history = NULL) {
   agent_info <- load_agent_custom_state(agent_info)
   custom_contract <- agent_info$custom_agent_contract
   if (!is.null(custom_contract)) {
@@ -2975,6 +3076,8 @@ submit_fcst_run <- function(agent_info,
     # in memory only: this project holds one series, so it has no condensed
     # forecasts and get_forecast_data() skips listing for them
     run_info$single_series_project <- TRUE
+    # in memory only: earlier iterations that may supply unchanged models
+    run_info$model_reuse <- plan_agent_model_reuse(agent_info, combo, run_history, run_name)
   }
   run_info$allow_quality_rejection <- isTRUE(agent_info$allow_quality_rejection) || isTRUE(agent_info$default_reforecast)
   if (isTRUE(agent_info$default_reforecast)) {
@@ -3085,6 +3188,7 @@ submit_fcst_run <- function(agent_info,
     seed = seed,
     debug = FALSE
   )
+  run_info$model_reuse <- NULL
 
   # use spark for model averaging only when multiple global models are run
   if (identical(final_parallel, "spark") && global_models) {

@@ -257,6 +257,18 @@ test_that("prep_data uses the same canonical combo identity", {
   expect_equal(hash_data(unique(prepped$Combo)), hash_data(expected_combo))
 })
 
+test_that("single-series runs keep a numeric-looking series name through training and selection", {
+  skip_on_cran()
+  # every Agent local iteration is a single-series run; CSV type guessing
+  # reads "123" as the number 123, whose hash names no file prep or selection uses
+  path <- withr::local_tempdir()
+  info <- reuse_iteration(path, 0, c("meanf", "snaive"), id = "123")
+  expect_false(any(grepl(hash_data(123), list.files(path, recursive = TRUE), fixed = TRUE)))
+  forecasts <- read_selection_file(info, "forecasts", "-single_models", "123")
+  expect_setequal(forecasts$Model_ID, c("meanf--local--R1", "snaive--local--R1"))
+  expect_true("Best_Model" %in% names(forecasts))
+})
+
 test_that("prep_data gives blank combo values the NA label in every forecast approach", {
   history_dates <- seq.Date(as.Date("2022-01-01"), by = "month", length.out = 24)
   combos <- tibble::tibble(Region = c("North", "North", "South"), Site = c("A", "  ", ""))

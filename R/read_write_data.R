@@ -791,7 +791,9 @@ download_file <- function(storage_object,
 #'   per-file fallback reader always uses every row; non-CSV reads ignore this.
 #'
 #' @return file read into memory. CSV files are read with the vroom thread count
-#'   from `csv_read_threads()`; the parsed data doesn't depend on it.
+#'   from `csv_read_threads()`; the parsed data doesn't depend on it. RDS and
+#'   QS2 objects are read from the resolved (downloaded or listed) files, by
+#'   their extension, for both `"df"` and `"object"` return types.
 #' @noRd
 read_file <- function(run_info,
                       path = NULL,
@@ -925,7 +927,7 @@ read_file <- function(run_info,
             tibble::tibble()
         }
       ),
-      qs2 = qs2::qs_read(path)
+      qs2 = files %>% purrr::map_dfr(qs2::qs_read)
     )
   } else if (return_type == "sdf") {
     switch(file_ext,
@@ -957,7 +959,7 @@ read_file <- function(run_info,
       )
     )
   } else if (return_type == "object") {
-    readRDS(files)
+    if (identical(file_ext, "qs2")) qs2::qs_read(files) else readRDS(files)
   }
 }
 
@@ -1243,6 +1245,31 @@ read_local_artifacts <- function(run_info, file_list, return_type = "df",
   )
 }
 
+#' CSV columns a prepared-recipe read keeps as text
+#'
+#' A single-series run (one `run_info$combo`, as every Agent local iteration
+#' uses) names its files by the hash of the series' text label, and selection
+#' reads its forecasts back by that name. CSV type guessing would read a
+#' numeric-looking label such as "123" as the number 123, whose hash differs,
+#' so training would save forecasts under a name nothing reads. Those runs
+#' therefore read `Combo` as text, for model templates and training alike.
+#' Multi-series runs keep their existing types, so their saved file names
+#' don't change. C1 reads always keep `Combo` as text, plus the custom string
+#' drivers declared for C1.
+#'
+#' @param run_info Run info; `combo` is set for single-series runs.
+#' @param recipe Recipe ID being read.
+#' @param character_columns Declared custom string drivers for C1.
+#'
+#' @return Character vector of columns to read as text, or `NULL`. No I/O.
+#' @noRd
+prep_data_character_columns <- function(run_info, recipe, character_columns = NULL) {
+  if (identical(recipe, "C1")) {
+    return(unique(c("Combo", character_columns)))
+  }
+  if (length(run_info$combo) == 1L) "Combo"
+}
+
 #' Load recipe data into memory
 #'
 #' @param run_info run info using the [set_run_info()] function
@@ -1252,8 +1279,10 @@ read_local_artifacts <- function(run_info, file_list, return_type = "df",
 #' @param character_columns Declared custom string drivers parsed as text on
 #'   C1 CSV reads only. Native formats and ordinary recipes are unchanged.
 #'
-#' @return recipe data as data frame. Custom-only C1 data keeps `Combo` as text
-#'   so CSV labels such as "007" match the custom workflow template.
+#' @return recipe data as data frame. Custom-only C1 data, and every recipe of
+#'   a single-series run, keeps `Combo` as text (see
+#'   [prep_data_character_columns()]) so CSV labels such as "007" or "123"
+#'   keep their identity.
 #' @noRd
 get_recipe_data <- function(run_info,
                             combo = "single",
@@ -1326,7 +1355,7 @@ get_recipe_data <- function(run_info,
   for (recipe in unique(file_name_tbl$Recipe)) {
     temp_path <- file_name_tbl %>%
       dplyr::filter(Recipe == recipe)
-    recipe_character_columns <- if (identical(recipe, "C1")) unique(c("Combo", character_columns))
+    recipe_character_columns <- prep_data_character_columns(run_info, recipe, character_columns)
 
     if (local_reads) {
       temp_file_tbl <- read_local_artifacts(run_info, temp_path$Path,

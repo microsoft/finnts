@@ -34,6 +34,17 @@
 #'   Missing or changed topology, inputs, approval or candidate artifacts cannot
 #'   be treated as successful saved results.
 #'
+#'   Within [iterate_forecast()], a series' later iterations copy each model an
+#'   earlier iteration of the same Agent version trained on identical inputs,
+#'   its saved forecasts and fit, instead of training it again. Copies are
+#'   written in the usual order and format, so selection and later steps see
+#'   the same outputs a full rerun writes. Direct calls never reuse models.
+#'
+#'   Training is complete once its log records the training inputs, which are
+#'   written last. A rerun after an interruption trains the global model again
+#'   unless every series has its global forecasts, and records the training
+#'   inputs without fitting again when every output was written.
+#'
 #' @param run_info run info using the [set_run_info()] function
 #' @param run_global_models If TRUE, run multivariate models on the entire data
 #'   set (across all time series) as a global model. Can be override by
@@ -47,6 +58,8 @@
 #'   `vip` is available from <https://bgreenwell.r-universe.dev> and requires R
 #'   4.1 or newer.
 #' @param negative_forecast If TRUE, allow forecasts to dip below zero.
+#'   Rerunning a trained run with a different value stops with the
+#'   changed-input error, like the other training inputs.
 #' @param parallel_processing Default of NULL runs no parallel processing and
 #'   forecasts each individual time series one after another. 'local_machine'
 #'   leverages all cores on current machine Finn is running on. 'spark'
@@ -322,6 +335,13 @@ train_models <- function(run_info,
       dplyr::select(tidyselect::all_of(cols_check_list)) %>%
       data.frame()
 
+    # negative_forecast changes training output; logs written before it was
+    # recorded keep comparing only the original training inputs
+    if ("negative_forecast" %in% colnames(log_df) && !is.na(log_df$negative_forecast[[1]])) {
+      current_log_df$negative_forecast <- negative_forecast
+      prev_log_df$negative_forecast <- log_df$negative_forecast
+    }
+
     if (hash_data(normalize_log_df(current_log_df)) != hash_data(normalize_log_df(prev_log_df))) {
       diff_details <- format_input_diff(prev_log_df, current_log_df)
       stop(
@@ -363,7 +383,10 @@ train_models <- function(run_info,
       dplyr::filter(Run_Type != paste0("global_models.", run_info$data_output)) %>%
       dplyr::pull(Combo)
 
-    if (sum(unique(prev_combo_tbl$Run_Type) %in% paste0("global_models.", run_info$data_output) == 1)) {
+    # the global task writes one forecast file per series after its fits, so
+    # it is complete only when every series has one; a retry after a partial
+    # write trains it again instead of skipping the missing series
+    if (global_training_complete(prev_combo_tbl, all_combo_list, run_info$data_output)) {
       prev_combo_list <- c(prev_combo_list, hash_data("All-Data"))
     }
 
@@ -375,6 +398,13 @@ train_models <- function(run_info,
 
   # check if previous run is complete
   if (length(combo_diff) == 0 & length(prev_combo_list) > 0) {
+    # outputs were all written but the run stopped before recording training
+    # completion; record it now so later steps and restarts see the same log
+    # a finished run writes, without fitting again
+    if (!all(cols_check_list %in% colnames(log_df))) {
+      write_training_log(log_df, run_info, run_global_models, run_local_models,
+        global_model_recipes, feature_selection, seed, negative_forecast, inner_parallel)
+    }
     cli::cli_alert_info("Individual Models Already Trained")
     return(cli::cli_progress_done())
   }
@@ -382,6 +412,28 @@ train_models <- function(run_info,
   # filter to only combos that need to be processed
   current_combo_list_final <- combo_diff %>%
     stringr::str_replace(hash_data("All-Data"), "All-Data")
+
+  # An Agent iteration's series can copy models an earlier iteration trained
+  # on identical inputs (see R/agent_model_reuse.R). The run log gains the
+  # training arguments only after training, so they are overlaid here.
+  reuse_matches <- NULL
+  if (!is.null(run_info$model_reuse) && "combo" %in% names(run_info)) {
+    current_log <- log_df
+    current_log$seed <- seed
+    current_log$feature_selection <- feature_selection
+    current_log$negative_forecast <- negative_forecast
+    reuse_workflows <- model_workflow_tbl
+    if ("Model_Type" %in% names(reuse_workflows)) {
+      reuse_workflows <- reuse_workflows[is.na(reuse_workflows$Model_Type) | reuse_workflows$Model_Type == "local", ]
+    }
+    custom_aliases <- as.character(names(custom_run$pool$custom))
+    reuse_matches <- match_agent_model_reuse(run_info$model_reuse, current_log,
+      dplyr::distinct(reuse_workflows[c("Model_Name", "Model_Recipe")]), custom_aliases)
+    # custom models are saved under their full versioned Model_ID
+    reuse_matches$Model_ID <- custom_run_model_ids(
+      dplyr::mutate(reuse_matches, Model_Type = "local", Recipe_ID = Model_Recipe), custom_run
+    )$Model_ID
+  }
 
   # parallel run info
   par_info <- par_start(
@@ -448,6 +500,21 @@ train_models <- function(run_info,
           )
       }
 
+      # copy complete models an earlier Agent iteration trained identically;
+      # the rest train below in their usual order
+      reused_models <- if (!is.null(reuse_matches) && nrow(reuse_matches) && combo_hash != "All-Data") {
+        read_agent_reuse_models(run_info, combo_hash, reuse_matches, model_recipe_tbl,
+          model_train_test_tbl, date_type)
+      } else {
+        list()
+      }
+      workflow_ids <- paste(model_workflow_tbl$Model_Name, "local", model_workflow_tbl$Model_Recipe, sep = "--")
+      trained_workflow_tbl <- model_workflow_tbl[!workflow_ids %in% names(reused_models), , drop = FALSE]
+      if (length(reused_models)) {
+        cli::cli_alert_info(paste0("Reusing ", length(reused_models), " of ", nrow(model_workflow_tbl),
+          " models from earlier iterations; training ", nrow(trained_workflow_tbl), "."))
+      }
+
       # get other time series info
       if (box_cox || stationary) {
         if (combo_hash == "All-Data") {
@@ -490,8 +557,8 @@ train_models <- function(run_info,
         fs_model_list <- fs_model_list
       }
 
-      # run feature selection
-      if (feature_selection & sum(unique(model_workflow_tbl$Model_Name) %in% fs_model_list) > 0) {
+      # run feature selection (only when a model that uses it is trained here)
+      if (feature_selection & sum(unique(trained_workflow_tbl$Model_Name) %in% fs_model_list) > 0) {
         fs_list <- list()
 
         if ("R1" %in% unique(model_workflow_tbl$Model_Recipe)) {
@@ -545,15 +612,21 @@ train_models <- function(run_info,
       }
 
       # train each model
+      trained_hyperparameter_tbl <- model_hyperparameter_tbl[paste(model_hyperparameter_tbl$Model,
+        model_hyperparameter_tbl$Recipe) %in% paste(trained_workflow_tbl$Model_Name,
+        trained_workflow_tbl$Model_Recipe), , drop = FALSE]
       par_info <- par_start(
         run_info = run_info,
-        parallel_processing = if (inner_parallel) {
+        parallel_processing = if (inner_parallel && nrow(trained_workflow_tbl)) {
           "local_machine"
         } else {
           NULL
         },
         num_cores = inner_num_cores,
-        task_length = inner_task_count(model_hyperparameter_tbl, model_train_test_tbl),
+        task_length = inner_task_count(
+          if (length(reused_models)) trained_hyperparameter_tbl else model_hyperparameter_tbl,
+          model_train_test_tbl
+        ),
         inner = TRUE
       )
 
@@ -586,6 +659,23 @@ train_models <- function(run_info,
           dplyr::filter(Recipe == data_prep_recipe) %>%
           dplyr::select(Data) %>%
           tidyr::unnest(Data)
+
+        # a model copied from an earlier Agent iteration keeps its place in
+        # the workflow order, so the combined output matches fresh training
+        reused <- reused_models[[paste(model, "local", data_prep_recipe, sep = "--")]]
+        if (!is.null(reused)) {
+          reused_fcst <- agent_reuse_forecast_tbl(reused$rows, prep_data,
+            data_prep_recipe != "C1" && stationary && model %in% multivariate_model_list &&
+              !(model %in% foundation_model_list))
+          return(tibble::tibble(
+            Combo_ID = unique(reused_fcst$Combo),
+            Model_Name = model,
+            Model_Type = "local",
+            Recipe_ID = data_prep_recipe,
+            Forecast_Tbl = list(reused_fcst),
+            Model_Fit = list(reused$fit)
+          ))
+        }
 
         workflow <- model_workflow_tbl %>%
           dplyr::filter(
@@ -977,7 +1067,8 @@ train_models <- function(run_info,
         length()
     }
 
-    if (run_global_models) {
+    if (run_global_models &&
+      global_training_complete(successful_combo_tbl, all_combo_list, run_info$data_output)) {
       successful_combos <- successful_combos + 1
     }
 
@@ -997,7 +1088,51 @@ train_models <- function(run_info,
     }
   }
 
-  # update logging file
+  write_training_log(log_df, run_info, run_global_models, run_local_models,
+    global_model_recipes, feature_selection, seed, negative_forecast, inner_parallel)
+}
+
+#' Whether the global training task wrote every series' forecasts
+#'
+#' The All-Data task writes its fits, then one `-global_models` forecast file
+#' per series. A run cut off between those writes leaves only some series'
+#' files, so one global file is not proof the task finished.
+#'
+#' @param forecast_tbl Table of the run's listed forecast files with `Combo`
+#'   (hashed series identity from the file name) and `Run_Type` (file suffix
+#'   and extension) columns, as parsed by `train_models()`.
+#' @param all_combo_list Hashed series identities of the run's prepared data.
+#' @param data_output The run's data file extension.
+#'
+#' @return TRUE when the run has distinct global forecast files for at least
+#'   as many series as it prepared. Counts are compared rather than names, so
+#'   a series whose forecast file name hashes its identity differently is
+#'   still counted. No I/O.
+#' @noRd
+global_training_complete <- function(forecast_tbl, all_combo_list, data_output) {
+  global_combos <- forecast_tbl$Combo[forecast_tbl$Run_Type %in% paste0("global_models.", data_output)]
+  expected <- length(unique(all_combo_list))
+  expected > 0 && length(unique(global_combos)) >= expected
+}
+
+#' Record training completion in a run log
+#'
+#' Writes the training inputs `train_models()` adds to the run log after every
+#' series is trained. Restarts compare these fields and later steps read them,
+#' so they are written last and act as training's completion record.
+#'
+#' @param log_df The run log read at the start of `train_models()`.
+#' @param run_info Run info of the run.
+#' @param run_global_models,run_local_models Effective model scopes.
+#' @param global_model_recipes Recipes used by global models.
+#' @param feature_selection,seed,negative_forecast,inner_parallel Training
+#'   inputs.
+#'
+#' @return The written log, invisibly. Side effect: overwrites the run log.
+#' @noRd
+write_training_log <- function(log_df, run_info, run_global_models, run_local_models,
+                               global_model_recipes, feature_selection, seed,
+                               negative_forecast, inner_parallel) {
   log_df <- log_df %>%
     dplyr::mutate(
       run_global_models = run_global_models,
@@ -1017,6 +1152,7 @@ train_models <- function(run_info,
     folder = "logs",
     suffix = NULL
   )
+  invisible(log_df)
 }
 
 #' Clamp negative Target values to zero for models that require non-negative data

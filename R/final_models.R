@@ -155,6 +155,11 @@ final_models <- function(run_info,
                          num_cores = NULL) {
   cli::cli_progress_step("Selecting Best Models")
 
+  # A lazy argument's promise keeps the caller's frame alive. Spark tasks
+  # serialize this frame, so force arguments that might otherwise stay unread
+  # (weekly_to_daily is unused by hierarchical weekly runs before dispatch).
+  force(weekly_to_daily)
+
   # check input values
   check_input_type("run_info", run_info, "list")
   check_input_type("average_models", average_models, "logical")

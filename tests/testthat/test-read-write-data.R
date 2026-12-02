@@ -318,6 +318,21 @@ test_that("parquet forecast reads combine model and simple-average files like CS
   expect_identical(ids$parquet, ids$csv)
 })
 
+test_that("qs2 object artifacts are read back from their resolved files", {
+  # The qs2 branch used to read the unresolved `path` argument, so training
+  # could not load model workflows saved with object_output = "qs2".
+  skip_if_not_installed("qs2")
+  run_info <- artifact_test_run(withr::local_tempdir(), "csv", "qs2")
+  fits <- tibble::tibble(Model_ID = "meanf--local--R1", Model_Fit = list(list(value = 1)))
+  write_data(fits, "A", run_info, "object", "models", "-single_models")
+  path <- artifact_test_path(run_info, "models", "A", "-single_models", "qs2")
+  relative <- paste0("/models/", fs::path_file(path))
+
+  expect_identical(read_file(run_info, path = relative), fits)
+  expect_identical(read_exact_artifact(run_info, path), fits)
+  expect_identical(read_exact_artifact(run_info, path, return_type = "object"), fits)
+})
+
 test_that("settled reads wait only on mounted Spark storage", {
   expect_length(settle_waits(tempdir()), 0L)
   expect_length(settle_waits(NULL), 0L)

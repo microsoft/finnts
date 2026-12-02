@@ -36,6 +36,26 @@ write_ledger_row <- function(info, row) {
   write_data(row, NULL, info, "log", "logs", "-agent_run")
 }
 
+test_that("a new Agent version never reuses a saved run ID from the same second", {
+  # run IDs hash whole-second creation times; reusing one would overwrite the
+  # saved version's input snapshot and run log
+  stamp <- as.POSIXct("2031-02-01", tz = "UTC")
+  clock <- function(times) {
+    calls <- 0
+    testthat::local_mocked_bindings(get_timestamp = function() {
+      calls <<- calls + 1
+      times[[min(calls, length(times))]]
+    }, .env = parent.frame())
+  }
+  saved <- tibble::tibble(run_id = hash_data(stamp))
+
+  clock(list(stamp, stamp + 1))
+  expect_identical(new_agent_run_time(saved), stamp + 1)
+  clock(list(stamp))
+  expect_identical(new_agent_run_time(tibble::tibble()), stamp)
+  expect_error(new_agent_run_time(saved, max_attempts = 2), "matches an existing run ID")
+})
+
 test_that("parquet projects find their CSV run logs", {
   info <- ledger_project("parquet")
   write_ledger_row(info, data.frame(agent_version = 1, run_id = "4282d17137126405",

@@ -785,7 +785,11 @@ model_workflows <- function(run_info,
     temp_file_tbl <- read_file(run_info,
       path = source_path,
       return_type = "df",
-      character_columns = if (identical(recipe, "C1")) custom_run_character_columns(custom_run)
+      character_columns = if (identical(recipe, "C1")) {
+        custom_run_character_columns(custom_run)
+      } else {
+        prep_data_character_columns(run_info, recipe)
+      }
     )
 
     temp_final_tbl <- tibble::tibble(
@@ -1038,7 +1042,8 @@ model_hyperparameters <- function(run_info,
 
     temp_file_tbl <- read_file(run_info,
       path = source_path,
-      return_type = "df"
+      return_type = "df",
+      character_columns = if (!identical(recipe, "C1")) prep_data_character_columns(run_info, recipe)
     )
 
     temp_final_tbl <- tibble::tibble(

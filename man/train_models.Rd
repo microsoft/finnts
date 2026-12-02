@@ -36,7 +36,9 @@ This requires the optional \code{Boruta}, \code{corrr}, \code{ranger}, and \code
 \code{vip} is available from \url{https://bgreenwell.r-universe.dev} and requires R
 4.1 or newer.}
 
-\item{negative_forecast}{If TRUE, allow forecasts to dip below zero.}
+\item{negative_forecast}{If TRUE, allow forecasts to dip below zero.
+Rerunning a trained run with a different value stops with the
+changed-input error, like the other training inputs.}
 
 \item{parallel_processing}{Default of NULL runs no parallel processing and
 forecasts each individual time series one after another. 'local_machine'
@@ -99,6 +101,17 @@ independently under the same explicitly enrolled mixed pool. These are base
 forecasts; \code{\link[=final_models]{final_models()}} applies normal reconciliation to the bottom level.
 Missing or changed topology, inputs, approval or candidate artifacts cannot
 be treated as successful saved results.
+
+Within \code{\link[=iterate_forecast]{iterate_forecast()}}, a series' later iterations copy each model an
+earlier iteration of the same Agent version trained on identical inputs,
+its saved forecasts and fit, instead of training it again. Copies are
+written in the usual order and format, so selection and later steps see
+the same outputs a full rerun writes. Direct calls never reuse models.
+
+Training is complete once its log records the training inputs, which are
+written last. A rerun after an interruption trains the global model again
+unless every series has its global forecasts, and records the training
+inputs without fitting again when every output was written.
 }
 \examples{
 \donttest{

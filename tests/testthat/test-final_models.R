@@ -382,6 +382,19 @@ averaging_run_info <- function() {
   list(storage_object = NULL, path = tempdir(), data_output = "csv", object_output = "rds")
 }
 
+test_that("final_models forces weekly_to_daily before reading any artifact", {
+  # An unforced promise keeps the caller's frame (with its input data) in the
+  # closure Spark serializes for every finalization task.
+  forced <- FALSE
+  testthat::local_mocked_bindings(read_selection_file = function(...) stop("first read"))
+
+  expect_error(final_models(averaging_run_info(), weekly_to_daily = {
+    forced <- TRUE
+    FALSE
+  }), "first read")
+  expect_true(forced)
+})
+
 test_that("model average IDs list sorted members in lexicographic combination order", {
   # saved average Model_IDs depend on this order
   ids <- c("snaive--local--R1", "arima--local--R1", "ets--local--R2")

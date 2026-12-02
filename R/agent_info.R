@@ -460,7 +460,7 @@ set_agent_info_impl <- function(project_info,
     return(attach_agent_custom_contract(output_list, custom_contract))
   } else {
     # create unique id for agent run
-    created_time <- get_timestamp()
+    created_time <- new_agent_run_time(raw_agent_runs_tbl)
 
     agent_run_id <- hash_data(created_time)
 
@@ -811,6 +811,34 @@ load_agent_runs <- function(project_info) {
   }
 
   return(agent_runs_tbl)
+}
+
+#' Creation time for a new Agent version whose run ID is unused
+#'
+#' A run ID is the hash of its whole-second creation time, so a second new
+#' version created within the same second would get an existing version's ID
+#' and overwrite its input snapshot and run log. This waits for the clock to
+#' reach a time whose ID no saved version uses.
+#'
+#' @param agent_runs_tbl Saved Agent run logs from [load_agent_runs()], or an
+#'   empty table.
+#' @param max_attempts Number of creation times to try.
+#'
+#' @return A creation time from [get_timestamp()] whose hash is not a saved
+#'   `run_id`. Errors when no unused time is found after `max_attempts`
+#'   (the clock did not advance), rather than reusing a saved ID.
+#' @noRd
+new_agent_run_time <- function(agent_runs_tbl, max_attempts = 5L) {
+  used <- if ("run_id" %in% names(agent_runs_tbl)) as.character(agent_runs_tbl$run_id) else character()
+  for (attempt in seq_len(max_attempts)) {
+    created_time <- get_timestamp()
+    if (!hash_data(created_time) %in% used) {
+      return(created_time)
+    }
+    Sys.sleep(min(1, max(0, as.numeric(created_time) + 1 - as.numeric(Sys.time()))))
+  }
+  stop("Cannot create a new Agent version: every creation time tried matches an existing run ID. ",
+    "Wait a moment and try again.", call. = FALSE)
 }
 
 # Glob matching every Agent run log in a project. write_data() always saves

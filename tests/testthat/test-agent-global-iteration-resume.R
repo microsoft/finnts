@@ -136,6 +136,53 @@ test_that("the latest trained, unrecorded global run of this Agent run is chosen
   expect_null(find_resumable_global_run(agent, paths, history, seed = 123))
 })
 
+test_that("an interrupted forecast update's global child is never resumed as an iteration", {
+  # update_forecast() names its global child after the previous best run and
+  # logs training before recording it, so a cut-off update looks trained and
+  # unrecorded under the same prefix
+  agent <- make_global_resume_run_agent(withr::local_tempdir())
+  write_global_run_log(agent, "20260101T090000Z_0", "2026-01-01 10:00:00", recorded = TRUE)
+  update_child <- write_global_run_log(agent, hash_data("previous_best"), "2026-01-02 10:00:00")
+  paths <- agent_run_log_paths(agent, NULL)
+  history <- load_run_results(agent, NULL, run_log_paths = paths)
+
+  expect_null(find_resumable_global_run(agent, paths, history, seed = 123))
+  expect_null(find_resumable_global_run(agent, NULL, history, seed = 123))
+  ctx <- list(node = "start")
+  expect_identical(resume_global_iteration(agent, list(), ctx, read_global_run_log(agent, update_child)), ctx)
+
+  expect_true(is_agent_iterate_run("agent_run_abc_20260101T090000Z_12"))
+  expect_false(any(is_agent_iterate_run(c(
+    paste0("agent_run_", hash_data("A")),
+    paste0("agent_run_", hash_data("all"), "_", hash_data("previous_best")),
+    paste0("agent_run_", hash_data("A"), "_default")
+  ))))
+})
+
+test_that("project calendar changes under a resumed Agent version stop iteration", {
+  # a project overwrite can change these while the version keeps its run ID;
+  # new iterations would then not be comparable with the recorded ones
+  agent <- make_global_resume_run_agent(withr::local_tempdir())
+  agent$project_info$fiscal_year_start <- 1
+  agent$project_info$weekly_to_daily <- TRUE
+  write_global_run_log(agent, "20260101T090000Z_0", "2026-01-01 10:00:00", recorded = TRUE,
+    settings = list(date_type = "month", fiscal_year_start = 1, weekly_to_daily = TRUE))
+  history <- load_run_results(agent, NULL, run_log_paths = agent_run_log_paths(agent, NULL))
+
+  expect_true(check_agent_project_settings(agent, history))
+  expect_true(check_agent_project_settings(agent, "No Previous Runs"))
+  changed <- agent
+  changed$project_info$fiscal_year_start <- 7
+  expect_error(check_agent_project_settings(changed, history),
+    "fiscal_year_start \\(1 -> 7\\).*set_agent_info\\(overwrite = TRUE\\)")
+  changed <- agent
+  changed$project_info$weekly_to_daily <- FALSE
+  expect_error(check_agent_project_settings(changed, history), "weekly_to_daily \\(TRUE -> FALSE\\)")
+  # a new version starts its own history
+  changed$agent_version <- 3
+  expect_true(check_agent_project_settings(changed, history))
+})
+
 test_that("a resumed run's settings are rebuilt in their logged order and checked again", {
   agent <- make_global_resume_run_agent(withr::local_tempdir())
   agent$global_forecast_approaches <- "bottoms_up"
