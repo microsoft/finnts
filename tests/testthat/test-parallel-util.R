@@ -232,6 +232,13 @@ test_that("inner_task_count sizes pools to the larger of tuning and refit work",
   ensemble_grid <- parallel_util_grid(c(cubist = 4, glmnet = 6))
   ensemble_grid$Recipe <- NULL
   expect_identical(inner_task_count(ensemble_grid, parallel_util_splits(validation = 2)), 12L)
+
+  # global models tune one task per validation split, whatever the grid size
+  splits <- parallel_util_splits(validation = 8, back_test = 3)
+  expect_identical(inner_task_count(parallel_util_grid(c(xgboost = 10)), splits,
+    parallel_over = tune_parallel_over("All-Data")), 13L)
+  expect_identical(inner_task_count(parallel_util_grid(c(xgboost = 10)), splits,
+    parallel_over = tune_parallel_over("A")), 80L)
 })
 
 # Skip attaching finnts' worker packages on new pools for tests that only

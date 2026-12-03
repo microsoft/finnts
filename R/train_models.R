@@ -553,7 +553,9 @@ train_models <- function(run_info,
           NULL
         },
         num_cores = inner_num_cores,
-        task_length = inner_task_count(model_hyperparameter_tbl, model_train_test_tbl),
+        task_length = inner_task_count(model_hyperparameter_tbl, model_train_test_tbl,
+          parallel_over = tune_parallel_over(combo_hash)
+        ),
         inner = TRUE
       )
 
@@ -725,7 +727,7 @@ train_models <- function(run_info,
           control = tune::control_grid(
             allow_par = inner_parallel,
             pkgs = c(inner_packages, "finnts"),
-            parallel_over = "everything"
+            parallel_over = tune_parallel_over(combo_hash)
           )
         ) %>%
           base::suppressMessages() %>%

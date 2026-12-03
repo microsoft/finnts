@@ -249,10 +249,12 @@ par_attach_worker_packages <- function(cl, packages) {
 
 #' Count the parallel tasks one inner pool can use
 #'
-#' An inner pool serves `tune_grid()` over every hyperparameter combination and
-#' validation split (`parallel_over = "everything"`), then `fit_resamples()`
-#' over the refit splits. Workers beyond the larger of those two counts only
-#' start up, load packages and hold memory, so pools are capped at this count.
+#' An inner pool serves `tune_grid()`, then `fit_resamples()` over the refit
+#' splits. With `parallel_over = "everything"` tuning runs one task per
+#' hyperparameter combination and validation split; with `"resamples"` (global
+#' models, see `tune_parallel_over()`) one task per validation split. Workers
+#' beyond the larger of the tuning and refit counts only start up, load
+#' packages and hold memory, so pools are capped at this count.
 #'
 #' @param hyperparameter_tbl Hyperparameter table with one row per combination,
 #'   or `NULL` when no tuning runs. Its `Model` column (plus `Recipe` for
@@ -261,12 +263,16 @@ par_attach_worker_packages <- function(cl, packages) {
 #' @param train_test_tbl Train/test split table with a `Run_Type` column.
 #' @param refit_types `Run_Type` values refit by `fit_resamples()`, or `NULL`
 #'   when every split is refit.
+#' @param parallel_over How `tune_grid()` splits its work, `"everything"` or
+#'   `"resamples"`, as passed to `tune::control_grid()`.
 #'
 #' @return A single integer, at least 1.
 #' @noRd
-inner_task_count <- function(hyperparameter_tbl, train_test_tbl, refit_types = NULL) {
+inner_task_count <- function(hyperparameter_tbl, train_test_tbl, refit_types = NULL,
+                             parallel_over = "everything") {
   keys <- intersect(c("Model", "Recipe"), names(hyperparameter_tbl))
-  grid <- if (is.data.frame(hyperparameter_tbl) && nrow(hyperparameter_tbl) > 0 && length(keys) > 0) {
+  grid <- if (identical(parallel_over, "everything") && is.data.frame(hyperparameter_tbl) &&
+    nrow(hyperparameter_tbl) > 0 && length(keys) > 0) {
     max(table(do.call(paste, unname(as.list(hyperparameter_tbl[keys])))))
   } else {
     1L
@@ -275,6 +281,31 @@ inner_task_count <- function(hyperparameter_tbl, train_test_tbl, refit_types = N
   validation <- sum(run_type == "Validation")
   refits <- if (is.null(refit_types)) length(run_type) else sum(run_type %in% refit_types)
   max(1L, as.integer(grid) * max(1L, validation), as.integer(refits))
+}
+
+#' Choose how `tune_grid()` splits tuning work across inner workers
+#'
+#' tune 2.x with `parallel_over = "everything"` runs one future per
+#' hyperparameter candidate and validation split, and sends every future the
+#' whole resamples list (tidymodels/tune#1207). A global model's splits each
+#' hold every series' data (about 290 MB each for 8,205 series), so its tuning
+#' runs one future per split instead, and each future gets only its own split.
+#' In a Synapse test with 8,205 series, this cut training's peak memory from 72
+#' to 40 GB and its time from 62 to 56 minutes, with identical forecasts. Local
+#' models keep `"everything"`: their splits are small, and per-candidate tasks
+#' spread the work across more workers. The choice doesn't depend on
+#' `inner_parallel`, so sequential and parallel runs tune identically. With
+#' `"resamples"`, a split's candidates after the first continue its
+#' random-number stream instead of each restarting from the split's seed, so a
+#' model that samples rows or columns can score them slightly differently.
+#'
+#' @param combo Series being trained: `"All-Data"` for global models,
+#'   otherwise a local series name or hash.
+#'
+#' @return `"resamples"` for global models, otherwise `"everything"`.
+#' @noRd
+tune_parallel_over <- function(combo) {
+  if (identical(as.character(combo), "All-Data")) "resamples" else "everything"
 }
 
 # Per-process state of the inner-pool scope opened by with_inner_pool():

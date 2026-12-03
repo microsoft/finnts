@@ -295,6 +295,24 @@ test_that("training speed-ups keep trained and refit outputs identical", {
   expect_identical(saved_xgboost_boosters(current$refit), saved_xgboost_boosters(original$refit))
 })
 
+test_that("global models tune one split per task while local models tune per candidate and split", {
+  skip_on_cran()
+  skip_if_not_installed("xgboost")
+  info <- speedup_run(withr::local_tempdir())
+  # Tracer callback: records the parallel_over of each tune::control_grid()
+  # that training builds. Series A and B each tune local xgboost; the global
+  # run tunes once.
+  requested <- character()
+  record <- function(control) requested <<- c(requested, control$parallel_over)
+  suppressMessages(trace("control_grid", exit = bquote(.(record)(returnValue())),
+    where = asNamespace("tune"), print = FALSE))
+  withr::defer(suppressMessages(untrace("control_grid", where = asNamespace("tune"))))
+
+  train_models(info, run_global_models = TRUE, run_local_models = TRUE, seed = 123)
+
+  expect_identical(as.list(table(requested)), list(everything = 2L, resamples = 1L))
+})
+
 test_that("installed inner-parallel discarded xgboost fits match sequential training", {
   skip_on_cran()
   skip_if_not_installed("xgboost")

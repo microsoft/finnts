@@ -3442,7 +3442,9 @@ update_model_execution <- function(expression, model, recoverable) {
 #' Retuning a built-in model without hyperparameters only checks, through
 #' `check_untuned_validation()`, that it fits a validation split. Tuning and
 #' back-test fits compute RMSE only and skip multistep xgboost's training-set
-#' evaluation; the returned fits and forecasts are unchanged.
+#' evaluation; the returned fits and forecasts are unchanged. Global models
+#' tune one validation split per task (`tune_parallel_over()`), as in
+#' `train_models()`.
 #'
 #' @param run_info A list containing run information including project name, run name, storage object, path, data output, and object output.
 #' @param combo A string indicating the combo type (e.g., "All-Data" or specific combo).
@@ -3543,7 +3545,8 @@ fit_models <- function(run_info,
     num_cores = num_cores,
     task_length = inner_task_count(
       if (isTRUE(retune_hyperparameters)) model_hyperparameter_tbl else NULL,
-      model_train_test_tbl
+      model_train_test_tbl,
+      parallel_over = tune_parallel_over(combo)
     ),
     inner = TRUE
   )
@@ -3807,7 +3810,7 @@ fit_models <- function(run_info,
         control = tune::control_grid(
           allow_par = inner_parallel,
           pkgs = c(inner_packages, "finnts"),
-          parallel_over = "everything"
+          parallel_over = tune_parallel_over(combo)
         )
       ), model, recoverable) %>%
         base::suppressMessages() %>%

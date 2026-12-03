@@ -70,6 +70,9 @@
 - Drops the `plyr` and `gtools` dependencies; average model IDs and combined CSV reads are unchanged.
 - Automatic MARS tuning skips exhaustive pruning, which can exceed 15 minutes per fit; MARS grids and forecasts change once.
   - Saved runs keep their chosen pruning when `update_forecast()` refits without retuning.
+- Global model tuning sends each worker only its own validation split instead of all of them.
+  - In a Synapse test with 8,205 series, training peaked at 40 GB instead of 72 GB and took 56 instead of 62 minutes, with identical forecasts.
+  - In rare near-ties, global xgboost can pick a different hyperparameter combination than before, because a split's later candidates now continue its random draws.
 
 ## Bug Fixes
 
