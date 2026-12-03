@@ -95,6 +95,15 @@ Suggests:
     xgboost,
     vip (>= 0.5.0)
 Config/testthat/edition: 3
+Config/testthat/parallel: true
+Config/testthat/start-first: agent, agent-update-selection, train-models-speedups,
+    custom-model-historical-workflows, custom-model-global, custom-model-c1-recipe,
+    agent-model-reuse*, custom-model-authoring, agent-update-hierarchy,
+    agent-custom-update-workers, custom-model-hierarchy-grouped, parallel-util,
+    feature-selection-lofo, reconciled-forecast-selection, custom-model-validation,
+    multistep-daily-regression, agent-update-chaining, agent-forecast-selection,
+    final-models-restart, agent-custom-update-global, agent-update-global-recovery,
+    agent-custom-iteration-workers, train-models-restart, summarize_models
 Depends: 
     R (>= 4.1),
     modeltime

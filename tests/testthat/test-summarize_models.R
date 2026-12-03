@@ -578,6 +578,16 @@ test_that("summarize timegpt with xregs", {
 
 # * Chronos model summarize ----
 
+has_chronos_credentials <- function() {
+  api_url <- Sys.getenv("CHRONOS_API_URL", unset = NA)
+  api_token <- Sys.getenv("CHRONOS_API_TOKEN", unset = NA)
+  if (is.na(api_url) || is.na(api_token) ||
+    !nzchar(api_url) || !nzchar(api_token)) {
+    return(FALSE)
+  }
+  return(TRUE)
+}
+
 chronos_train_data <- data.frame(
   Date = seq.Date(as.Date("2020-01-01"), by = "month", length.out = 48),
   Combo = "1",
@@ -626,7 +636,8 @@ test_that("summarize chronos2 with xregs resolves args and reports regressors", 
   xreg_pred <- result %>% dplyr::filter(section == "predictor", name == "temperature_original")
   expect_equal(nrow(xreg_pred), 1)
 
-  # Importance rows present when external regressors exist
+  # Importance is permutation importance from the live Chronos API
+  skip_if_not(has_chronos_credentials(), "Chronos credentials not set")
   imp_rows <- result %>% dplyr::filter(section == "importance")
   expect_gt(nrow(imp_rows), 0)
 })
