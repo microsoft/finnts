@@ -624,9 +624,11 @@ train_models <- function(run_info,
           }
 
           if (multistep_horizon & data_prep_recipe == "R1" & model %in% multistep_model_list) {
+            # update() binds selected_features to this loop's frame, which holds prep_data
             updated_model_spec <- workflow %>%
               workflows::extract_spec_parsnip() %>%
-              update(selected_features = final_features_list)
+              update(selected_features = final_features_list) %>%
+              rebind_captured_frames()
 
             empty_workflow_final <- workflow %>%
               workflows::update_model(updated_model_spec)

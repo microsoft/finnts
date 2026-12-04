@@ -244,6 +244,37 @@ test_that("prep_data cleans outliers and missing values beside a one-observation
   expect_true(all(is.na(sparse_tbl$Target_Original[sparse_tbl$Date > as.Date("2026-10-01")])))
 })
 
+test_that("prep_data on a local pool sends each worker only its own series' input", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  data_tbl <- tibble::tibble(
+    id = rep(c("A", "B", "C"), each = length(dates)),
+    Date = rep(dates, 3),
+    value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates), 300 + 3 * seq_along(dates))
+  )
+  exports <- foreach_export_recorder(exported_rows_with(c("Combo", "Target")))
+  testthat::local_mocked_bindings(
+    par_start = function(...) list(cl = NULL, packages = character(), foreach_operator = exports$operator),
+    .package = "finnts"
+  )
+  run_info <- set_run_info(project_name = "prep_exports", run_name = "local", path = withr::local_tempdir())
+
+  prep_data(
+    run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, recipes_to_run = "R1", stationary = FALSE,
+    parallel_processing = "local_machine", num_cores = 2
+  )
+
+  # previously every worker received all three series' input rows
+  expect_identical(exports$values, 0L)
+  prepped <- get_prepped_data(run_info, recipe = "R1")
+  expect_setequal(unique(prepped$Combo), c("A", "B", "C"))
+  for (combo in c("A", "B", "C")) {
+    history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
+    source <- data_tbl %>% dplyr::filter(id == combo) %>% dplyr::arrange(Date)
+    expect_equal(history$Target, source$value, info = combo)
+  }
+})
+
 # Stand-in for sparklyr::spark_apply() in prep_data() tests: computes the
 # grouped worker's result with spark_apply_grouped_result() and wraps it in a
 # lazy stand-in that only dplyr::collect() turns into a data frame, like a

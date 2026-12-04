@@ -352,12 +352,33 @@ prep_data <- function(run_info,
     packages <- par_info$packages
     `%op%` <- par_info$foreach_operator
 
+    # Each task receives only its series' rows as a foreach item. Referencing
+    # filtered_initial_prep_tbl in the loop body would make doParallel copy
+    # every series' input to every worker. Spark tables never reach this
+    # branch (check_input_data()), so the input is a local data frame. Slices
+    # match the earlier per-task dplyr::filter(): dplyr::slice() keeps column
+    # attributes, and grouped tables use their own `[`, which regroups.
+    combo_tbl <- filtered_initial_prep_tbl %>%
+      dplyr::select(Combo) %>%
+      dplyr::distinct()
+    combo_levels <- unique(combo_tbl$Combo)
+    combo_rows <- unname(split(
+      seq_len(nrow(filtered_initial_prep_tbl)),
+      factor(filtered_initial_prep_tbl$Combo, levels = combo_levels)
+    ))
+    combo_inputs <- lapply(combo_rows[match(combo_tbl$Combo, combo_levels)], function(rows) {
+      if (dplyr::is_grouped_df(filtered_initial_prep_tbl)) {
+        filtered_initial_prep_tbl[rows, , drop = FALSE]
+      } else {
+        dplyr::slice(filtered_initial_prep_tbl, rows)
+      }
+    })
+
     # submit tasks
     final_data <- foreach::foreach(
-      x = filtered_initial_prep_tbl %>%
-        dplyr::select(Combo) %>%
-        dplyr::distinct() %>%
+      x = combo_tbl %>%
         dplyr::group_split(dplyr::row_number(), .keep = FALSE),
+      initial_prep_combo_tbl = combo_inputs,
       .combine = "rbind",
       .packages = packages,
       .errorhandling = "stop",
@@ -375,10 +396,6 @@ prep_data <- function(run_info,
           Combo = combo,
           Combo_Hash = hash_data(combo)
         )
-
-        initial_prep_combo_tbl <- filtered_initial_prep_tbl %>%
-          dplyr::filter(Combo == combo) %>%
-          dplyr::collect()
 
         # build join table for xregs that have future values globally
         xregs_future_tbl <- initial_prep_combo_tbl %>%

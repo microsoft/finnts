@@ -769,6 +769,11 @@ custom_reconciliation_coverage <- function(forecasts, metadata, splits, custom_r
 #'   collected or rescanned per check. Reconciled output is written to the
 #'   existing forecast artifact path.
 #'
+#'   Sequential and local-pool runs read the forecasts once on the driver and
+#'   give each model's task only that model's rows (the best-model rows for
+#'   `"Best-Model"`); only the snaive rows that fill missing nodes are shared
+#'   by every worker. Each worker therefore never holds the full forecast table.
+#'
 #' @return hierarchy structure
 #' @noRd
 reconcile_hierarchical_data <- function(run_info,
@@ -910,9 +915,25 @@ reconcile_hierarchical_data <- function(run_info,
     packages <- par_info$packages
     `%op%` <- par_info$foreach_operator
 
+    # Each task receives only its model's forecasts as a foreach item, plus the
+    # snaive rows that fill missing nodes. Referencing unreconciled_tbl in the
+    # loop body would make doParallel copy every model's forecasts to every
+    # worker (num_cores copies of the whole table).
+    model_forecasts <- lapply(model_list, function(model) {
+      if (model == "Best-Model") {
+        unreconciled_tbl %>% dplyr::filter(Best_Model == "Yes")
+      } else {
+        unreconciled_tbl %>% dplyr::filter(Model_ID == model)
+      }
+    })
+    snaive_forecasts <- unreconciled_tbl %>%
+      dplyr::filter(Model_Name == "snaive")
+    rm(unreconciled_tbl)
+
     # submit tasks
     reconciled_tbl <- foreach::foreach(
       x = model_list,
+      model_forecast_tbl = model_forecasts,
       .combine = "rbind",
       .packages = packages,
       .errorhandling = "stop",
@@ -928,28 +949,17 @@ reconcile_hierarchical_data <- function(run_info,
 
         tryCatch(
           {
-            if (model == "Best-Model") {
-              model_tbl <- unreconciled_tbl %>%
-                dplyr::filter(Best_Model == "Yes") %>%
-                dplyr::left_join(model_train_test_tbl %>% dplyr::select(Run_Type, Train_Test_ID),
-                  by = "Train_Test_ID"
-                ) %>%
-                dplyr::filter(Run_Type %in% c("Future_Forecast", "Back_Test"))
-            } else {
-              model_tbl <- unreconciled_tbl %>%
-                dplyr::filter(Model_ID == model) %>%
-                dplyr::left_join(model_train_test_tbl %>% dplyr::select(Run_Type, Train_Test_ID),
-                  by = "Train_Test_ID"
-                ) %>%
-                dplyr::filter(Run_Type %in% c("Future_Forecast", "Back_Test"))
-            }
+            model_tbl <- model_forecast_tbl %>%
+              dplyr::left_join(model_train_test_tbl %>% dplyr::select(Run_Type, Train_Test_ID),
+                by = "Train_Test_ID"
+              ) %>%
+              dplyr::filter(Run_Type %in% c("Future_Forecast", "Back_Test"))
 
             if (is.null(custom_run) && length(unique(model_tbl$Combo)) != length(hts_combo_list)) {
               # add snaive fcst to missing combos to get a full hierarchy of forecasts to reconcile
               snaive_combo_list <- setdiff(hts_combo_list, unique(model_tbl$Combo))
 
-              snaive_tbl <- unreconciled_tbl %>%
-                dplyr::filter(Model_Name == "snaive") %>%
+              snaive_tbl <- snaive_forecasts %>%
                 dplyr::left_join(model_train_test_tbl %>% dplyr::select(Run_Type, Train_Test_ID),
                   by = "Train_Test_ID"
                 ) %>%

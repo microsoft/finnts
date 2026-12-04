@@ -73,6 +73,15 @@
 - Global model tuning sends each worker only its own validation split instead of all of them.
   - In a Synapse test with 8,205 series, training peaked at 40 GB instead of 72 GB and took 56 instead of 62 minutes, with identical forecasts.
   - In rare near-ties, global xgboost can pick a different hyperparameter combination than before, because a split's later candidates now continue its random draws.
+- Hierarchical reconciliation on a local machine sends each worker only its own model's forecasts, instead of every model's forecasts to every worker.
+  - Large hierarchies reconciled with many local workers could run out of memory. Reconciled forecasts are unchanged.
+- `prep_data()` on a local machine sends each worker only its own series' input rows instead of the whole input.
+  - In an 8,205-series test each of 14 workers received a 63 MB copy of the input. Prepared data is unchanged.
+- Model workflows and trained models no longer carry hidden copies of the data and workflows that built them.
+  - Each saved workflow previously held one series' prepared data for every recipe and every other workflow, about 17 MB in a monthly test.
+  - Saved `prep_models` workflow files and trained model files are smaller, and tuning tasks send workers less data. Forecasts are unchanged.
+  - Multistep models with feature selection, and `update_forecast()` refits that change the forecast horizon, no longer carry the training data.
+  - Existing runs keep their saved files until they are rerun.
 
 ## Bug Fixes
 

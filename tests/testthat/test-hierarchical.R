@@ -2414,6 +2414,33 @@ test_that("all hierarchy routes use shared weights and preserve reconciled artif
   }
 })
 
+test_that("local reconciliation sends each worker only its own model's forecasts", {
+  fixture <- reconciliation_test_case(withr::local_tempdir(), "grouped_hierarchy")
+  second_model <- fixture$forecast %>%
+    dplyr::mutate(Model_ID = "meanf--local--R1", Model_Name = "meanf", Best_Model = "No", Forecast = Forecast * 1.1)
+  forecasts <- dplyr::bind_rows(fixture$forecast, second_model)
+  write_data(forecasts, "batch", fixture$run_info, "data", "forecasts", "-condensed")
+
+  exports <- foreach_export_recorder(exported_rows_with(c("Model_ID", "Forecast")))
+  testthat::local_mocked_bindings(
+    par_start = function(...) list(cl = NULL, packages = character(), foreach_operator = exports$operator),
+    .package = "finnts"
+  )
+
+  reconcile_hierarchical_data(fixture$run_info, "local_machine", "grouped_hierarchy",
+    negative_forecast = FALSE, date_type = "month", num_cores = 2)
+
+  # only the snaive rows that fill missing nodes are shared with every worker
+  expect_identical(exports$values, nrow(fixture$forecast))
+  for (model in c("Best-Model", "meanf--local--R1")) {
+    reconciled <- read_file(fixture$run_info,
+      path = paste0("/forecasts/", basename(artifact_test_path(fixture$run_info, "forecasts", model, "-reconciled"))))
+    expect_equal(nrow(reconciled), 12, info = model)
+    expect_identical(unique(reconciled$Model_ID), model)
+    expect_true(all(is.finite(reconciled$Forecast)), info = model)
+  }
+})
+
 test_that("Spark hierarchy reads typed Parquet artifacts with simple-average rows", {
   skip_if_not_installed("arrow")
   directory <- withr::local_tempdir()
