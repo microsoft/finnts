@@ -232,7 +232,8 @@ train_models <- function(run_info,
         "/prep_data/", hash_data(run_info$project_name), "-", hash_data(run_info$run_name),
         "-orig_combo_info.", run_info$data_output
       ),
-      return_type = "df"
+      return_type = "df",
+      character_columns = c("Combo", "Combo_Hash")
     )
 
     # fix potential issues when using vroom to read file

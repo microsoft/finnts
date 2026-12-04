@@ -232,6 +232,8 @@
 - `iterate_forecast()` no longer resumes an interrupted forecast update's global run as one of its iterations.
 - Spark finalization of hierarchical weekly Agent runs no longer copies the input data into every task.
 - Agent searches and forecast updates on numeric-looking series names, such as "123" or "007", no longer fail in CSV projects.
+  - Multi-series runs no longer return duplicate rows for such names, and `get_forecast_data()` keeps "007" distinct from "7".
+  - Their model, forecast and EDA files are now named by the text name; ensembles now include those series.
 
 ## Breaking Changes
 

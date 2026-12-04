@@ -15,7 +15,9 @@
 #' @param run_info run info using the [set_run_info()] function
 #' @param return_type return type
 #'
-#' @return table of final forecast results
+#' @return table of final forecast results. With `return_type = "df"`, `Combo`
+#'   and the combo variable columns hold series names as text, so names such as
+#'   "007" keep their leading zeros.
 #'
 #' @examples
 #' \donttest{
@@ -144,13 +146,14 @@ get_forecast_data <- function(run_info,
   # be stale on a mount, and read_settled() then repeats only the read below.
   # Spark tables ("sdf") are read by Spark from storage, not through the mount,
   # so they keep the single wildcard-path read.
+  # Combo stays text so numeric-looking series names keep their identity
   settle <- identical(return_type, "df")
   read_forecasts <- if (local_hierarchy) {
     reconciled_files <- unique(c(
       local_artifact_path(run_info, "forecasts", "-reconciled", hash_data("Best-Model")),
       local_artifact_inventory(run_info, "forecasts", "-*-reconciled")
     ))
-    function() read_local_artifacts(run_info, reconciled_files)
+    function() read_local_artifacts(run_info, reconciled_files, character_columns = "Combo")
   } else if (provider_hierarchy) {
     reconciled_files <- list_files(run_info$storage_object,
       local_artifact_path(run_info, "forecasts", "-*-reconciled"), fail_on_error = TRUE)
@@ -161,13 +164,14 @@ get_forecast_data <- function(run_info,
       local_artifact_path(run_info, "forecasts", "-reconciled", hash_data("Best-Model")),
       reconciled_files
     ))
-    function() read_exact_artifact(run_info, reconciled_files)
+    function() read_exact_artifact(run_info, reconciled_files, character_columns = "Combo")
   } else if (local_reads && condensed && identical(forecast_approach, "bottoms_up")) {
-    function() read_local_artifacts(run_info, condensed_files)
+    function() read_local_artifacts(run_info, condensed_files, character_columns = "Combo")
   } else if (single_combo) {
     function() {
       read_file(run_info,
-        file_list = local_model_artifact_files(run_info, "forecasts"), strict = TRUE
+        file_list = local_model_artifact_files(run_info, "forecasts"), strict = TRUE,
+        character_columns = "Combo"
       )
     }
   } else {
@@ -179,7 +183,8 @@ get_forecast_data <- function(run_info,
       read_file(run_info,
         path = fcst_path,
         file_list = forecast_files,
-        return_type = return_type
+        return_type = return_type,
+        character_columns = "Combo"
       )
     }
   }
@@ -287,7 +292,8 @@ get_trained_models <- function(run_info) {
 #' @param recipe recipe to return. Either a value of "R1" or "R2"
 #' @param return_type return type
 #'
-#' @return table of prepped data
+#' @return table of prepped data. With `return_type = "df"`, `Combo` and the
+#'   combo variable columns hold series names as text.
 #'
 #' @examples
 #' \donttest{
@@ -348,11 +354,13 @@ get_prepped_data <- function(run_info,
 
   prep_data_tbl <- if (local_reads && length(run_info$combo) == 1L) {
     read_local_artifacts(run_info,
-      local_artifact_path(run_info, "prep_data", paste0("-", recipe), run_info$combo)
+      local_artifact_path(run_info, "prep_data", paste0("-", recipe), run_info$combo),
+      character_columns = prep_data_character_columns(recipe)
     )
   } else read_file(run_info,
     path = data_path,
-    return_type = return_type
+    return_type = return_type,
+    character_columns = prep_data_character_columns(recipe)
   )
   prep_data_tbl <- prep_data_tbl %>%
     tidyr::separate(
@@ -1247,27 +1255,24 @@ read_local_artifacts <- function(run_info, file_list, return_type = "df",
 
 #' CSV columns a prepared-recipe read keeps as text
 #'
-#' A single-series run (one `run_info$combo`, as every Agent local iteration
-#' uses) names its files by the hash of the series' text label, and selection
-#' reads its forecasts back by that name. CSV type guessing would read a
-#' numeric-looking label such as "123" as the number 123, whose hash differs,
-#' so training would save forecasts under a name nothing reads. Those runs
-#' therefore read `Combo` as text, for model templates and training alike.
-#' Multi-series runs keep their existing types, so their saved file names
-#' don't change. C1 reads always keep `Combo` as text, plus the custom string
-#' drivers declared for C1.
+#' Preparation names each series' files by the hash of its text label, and
+#' training and selection name their outputs from the label they read back.
+#' CSV type guessing reads a numeric-looking label such as "123" as the
+#' number 123, whose hash differs, and can read "007" as 7, so training would
+#' save fits and forecasts under names selection and Agent reads don't use. Every
+#' recipe read therefore keeps `Combo` as text, in single- and multi-series
+#' runs alike. C1 reads also keep the custom string drivers declared for C1.
 #'
-#' @param run_info Run info; `combo` is set for single-series runs.
 #' @param recipe Recipe ID being read.
 #' @param character_columns Declared custom string drivers for C1.
 #'
-#' @return Character vector of columns to read as text, or `NULL`. No I/O.
+#' @return Character vector of columns to read as text. No I/O.
 #' @noRd
-prep_data_character_columns <- function(run_info, recipe, character_columns = NULL) {
+prep_data_character_columns <- function(recipe, character_columns = NULL) {
   if (identical(recipe, "C1")) {
     return(unique(c("Combo", character_columns)))
   }
-  if (length(run_info$combo) == 1L) "Combo"
+  "Combo"
 }
 
 #' Load recipe data into memory
@@ -1279,8 +1284,7 @@ prep_data_character_columns <- function(run_info, recipe, character_columns = NU
 #' @param character_columns Declared custom string drivers parsed as text on
 #'   C1 CSV reads only. Native formats and ordinary recipes are unchanged.
 #'
-#' @return recipe data as data frame. Custom-only C1 data, and every recipe of
-#'   a single-series run, keeps `Combo` as text (see
+#' @return recipe data as data frame. Every recipe keeps `Combo` as text (see
 #'   [prep_data_character_columns()]) so CSV labels such as "007" or "123"
 #'   keep their identity.
 #' @noRd
@@ -1355,7 +1359,7 @@ get_recipe_data <- function(run_info,
   for (recipe in unique(file_name_tbl$Recipe)) {
     temp_path <- file_name_tbl %>%
       dplyr::filter(Recipe == recipe)
-    recipe_character_columns <- prep_data_character_columns(run_info, recipe, character_columns)
+    recipe_character_columns <- prep_data_character_columns(recipe, character_columns)
 
     if (local_reads) {
       temp_file_tbl <- read_local_artifacts(run_info, temp_path$Path,
