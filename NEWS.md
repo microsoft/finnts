@@ -77,6 +77,8 @@
   - Large hierarchies reconciled with many local workers could run out of memory. Reconciled forecasts are unchanged.
 - `prep_data()` on a local machine sends each worker only its own series' input rows instead of the whole input.
   - In an 8,205-series test each of 14 workers received a 63 MB copy of the input. Prepared data is unchanged.
+- Hierarchical `final_models()` checks reconciled forecasts series by series without rescanning the whole table for each series.
+  - On mounted Spark storage it reads the series' prepared histories on up to 16 driver workers instead of one at a time. Results are unchanged.
 - Model workflows and trained models no longer carry hidden copies of the data and workflows that built them.
   - Each saved workflow previously held one series' prepared data for every recipe and every other workflow, about 17 MB in a monthly test.
   - Saved `prep_models` workflow files and trained model files are smaller, and tuning tasks send workers less data. Forecasts are unchanged.
@@ -85,6 +87,9 @@
 
 ## Bug Fixes
 
+- Listing a run's files in a shared output folder no longer loads every file name in the folder into R.
+  - `get_forecast_data()` aborted R ("recursive gc invocation") on a folder of about 650,000 files from earlier runs.
+  - Run-specific listings now keep only the run's matching files; the files found are unchanged.
 - Global models trained with `inner_parallel = TRUE` no longer run out of memory with `future` 1.76.0 to 1.82.0.
   - Those versions made every tuning task send its worker extra copies of the task's data, several GB per task for large global models.
   - Worker pools now turn this off; forecasts are unchanged.

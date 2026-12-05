@@ -245,3 +245,126 @@ test_that("invalid base keys and values are rejected before hts", {
   fixture$forecasts$Forecast[fixture$forecasts$Combo == first_combo] <- Inf
   expect_error(select_pre_reconciliation_inputs(fixture), class = "finnts_forecast_selection_rejected")
 })
+
+# Write a four-series hierarchy run under `path` for the reconciled validation
+# loops: hierarchy metadata, each bottom series' prepared R1 history (36
+# monthly actuals plus 3 future months, except series in `missing_history`),
+# and a complete Best-Model reconciled forecast for every bottom series.
+# Returns run_info, run_log, splits and forecasts.
+reconciled_validation_case <- function(path, missing_history = character()) {
+  run_info <- artifact_test_run(path)
+  bottoms <- c("A", "B", "C", "D")
+  dates <- seq(as.Date("2021-01-01"), by = "month", length.out = 39)
+  write_data(list(original_combos = bottoms, hts_combos = c("Total", bottoms), nodes = list(4L)),
+    NULL, run_info, "object", "prep_data", "-hts_info")
+  for (combo in setdiff(bottoms, missing_history)) {
+    write_data(data.frame(Combo = combo, Date = dates, Target = c(100 + seq_len(36), rep(NA_real_, 3))),
+      combo, run_info, "data", "prep_data", "-R1")
+  }
+  splits <- data.frame(Train_Test_ID = c(1, 2, 3), Run_Type = c("Future_Forecast", "Back_Test", "Back_Test"),
+    Train_End = dates[c(36, 33, 30)], Test_End = dates[c(39, 36, 33)])
+  keys <- do.call(rbind, lapply(seq_len(nrow(splits)), function(index) {
+    data.frame(Train_Test_ID = splits$Train_Test_ID[index],
+      Date = dates[dates > splits$Train_End[index] & dates <= splits$Test_End[index]])
+  }))
+  forecasts <- do.call(rbind, lapply(bottoms, function(combo) {
+    data.frame(Combo = combo, Model_ID = "arima--local--R1", Best_Model = "Yes", keys,
+      Target = ifelse(keys$Train_Test_ID == 1, NA_real_, 120), Forecast = 121,
+      Run_Type = splits$Run_Type[match(keys$Train_Test_ID, splits$Train_Test_ID)])
+  }))
+  run_log <- data.frame(hist_end_date = dates[36], recipes_to_run = "R1", stationary = FALSE,
+    box_cox = FALSE, date_type = "month", seasonal_period = NA)
+  list(run_info = run_info, run_log = run_log, splits = splits, forecasts = forecasts)
+}
+
+test_that("reconciled validation reads each series history once, on a pool when one runs", {
+  original_read <- read_exact_artifact
+  reads <- c(pool = 0L, loop = 0L)
+  prefetching <- FALSE
+  testthat::local_mocked_bindings(
+    read_exact_artifact = function(run_info, file_list = NULL, ...) {
+      if (any(grepl("-R1[.]csv$", file_list))) {
+        slot <- if (prefetching) "pool" else "loop"
+        reads[[slot]] <<- reads[[slot]] + 1L
+      }
+      original_read(run_info, file_list = file_list, ...)
+    }
+  )
+  # Run both validation loops with one shared cache, as final_models() does.
+  run_checks <- function(case, forecasts = case$forecasts) {
+    cache <- new.env(parent = emptyenv())
+    complete <- complete_reconciled_forecast(forecasts, case$run_info, case$run_log, case$splits, FALSE, cache)
+    if (!complete) return(list(complete = FALSE))
+    list(complete = TRUE, selection = hierarchical_selection_result(case$run_info, case$run_log, list(),
+      forecasts, case$splits, cache = cache))
+  }
+  case <- reconciled_validation_case(withr::local_tempdir())
+  broken <- reconciled_validation_case(withr::local_tempdir(), missing_history = "C")
+  sequential <- run_checks(case)
+  sequential_error <- tryCatch(run_checks(broken), error = conditionMessage)
+  expect_true(sequential$complete)
+  expect_identical(reads, c(pool = 0L, loop = 4L + 3L))
+
+  dispatched <- 0L
+  testthat::local_mocked_bindings(
+    series_io_pool = function(run_info, n) "stub-pool",
+    series_io_close = function(cl) invisible(NULL),
+    series_io_apply = function(cl, items, task) {
+      dispatched <<- dispatched + length(items)
+      prefetching <<- TRUE
+      on.exit(prefetching <<- FALSE)
+      lapply(items, series_io_try, task = task)
+    }
+  )
+  reads[] <- 0L
+  pooled <- run_checks(case)
+  expect_identical(pooled, sequential)
+  # previously both loops read every history in sequence in this process
+  expect_identical(reads, c(pool = 4L, loop = 0L))
+  expect_gt(dispatched, 0L)
+
+  # an unreadable history still fails at its own series with the same error
+  expect_identical(tryCatch(run_checks(broken), error = conditionMessage), sequential_error)
+
+  # an invalid table is rejected without reading every history first
+  two_models <- case$forecasts
+  two_models$Model_ID[two_models$Combo == "B" & two_models$Train_Test_ID == 2] <- "ets--local--R1"
+  dispatched <- 0L
+  expect_identical(run_checks(case, two_models), list(complete = FALSE))
+  expect_identical(dispatched, 0L)
+})
+
+test_that("installed reconciled validation reads histories on real series I/O workers", {
+  package_path <- getNamespaceInfo(asNamespace("finnts"), "path")
+  skip_if_not(file.exists(file.path(package_path, "Meta", "package.rds")),
+    "Real series I/O workers are verified from the installed namespace"
+  )
+  skip_if_fewer_workers(2)
+  withr::local_envvar(c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)))
+  case <- reconciled_validation_case(withr::local_tempdir())
+  # Run both validation loops with one shared cache, as final_models() does.
+  run_checks <- function() {
+    cache <- new.env(parent = emptyenv())
+    list(
+      complete = complete_reconciled_forecast(case$forecasts, case$run_info, case$run_log, case$splits, FALSE, cache),
+      selection = hierarchical_selection_result(case$run_info, case$run_log, list(), case$forecasts, case$splits,
+        cache = cache)
+    )
+  }
+  sequential <- run_checks()
+  original_read <- read_exact_artifact
+  driver_reads <- 0L
+  local_mocked_bindings(
+    series_io_workers = function(run_info, n) 2L,
+    read_exact_artifact = function(run_info, file_list = NULL, ...) {
+      if (any(grepl("-R1[.]csv$", file_list))) driver_reads <<- driver_reads + 1L
+      original_read(run_info, file_list = file_list, ...)
+    }
+  )
+
+  pooled <- run_checks()
+
+  expect_true(sequential$complete)
+  expect_identical(pooled, sequential)
+  expect_identical(driver_reads, 0L)
+})

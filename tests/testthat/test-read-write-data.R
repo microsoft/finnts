@@ -423,6 +423,45 @@ test_that("get_forecast_data re-reads forecasts that are stale on mounted storag
   expect_identical(listings, fresh_listings)
 })
 
+test_that("run-scoped listings of shared folders match fs::dir_ls without loading every name", {
+  folder <- fs::path(withr::local_tempdir(), "forecasts")
+  fs::dir_create(fs::path(folder, "sub-dir"))
+  run <- "0123456789abcdef-fedcba9876543210"
+  files <- c(paste0(run, "-", c("aa11", "0c33"), "-single_models.csv"), paste0(run, "-dd44-reconciled.csv"),
+    paste0(run, "-ee55-R1.csv"), paste0(run, "-ee55-C1.csv"), "1111111111111111-2222222222222222-aa-single_models.csv",
+    ".hidden-0123456789abcdef.csv", "other.txt")
+  fs::file_create(fs::path(folder, files))
+  run_globs <- c(paste0("*", run, "*models.csv"), paste0("*", run, "-*-reconciled.csv"), paste0("*", run, "-*R*.csv"),
+    "*-single_models.csv")
+  other_globs <- c("*", paste0(run, "*"), "*[a]*")
+  expected <- lapply(c(run_globs, other_globs), function(glob) as.character(fs::dir_ls(folder, glob = glob)))
+  fs_calls <- 0L
+  original_dir_ls <- fs::dir_ls
+  # A shared folder of ~650k files aborted R inside fs::dir_ls on Synapse.
+  testthat::local_mocked_bindings(
+    dir_ls = function(path, glob = NULL, ...) {
+      fs_calls <<- fs_calls + 1L
+      if (!is.null(glob) && glob %in% run_globs) stop("fs::dir_ls must not list a shared folder for a run-scoped glob")
+      original_dir_ls(path, glob = glob, ...)
+    },
+    .package = "fs"
+  )
+
+  for (path in c(folder, paste0(folder, "/"))) {
+    for (index in seq_along(run_globs)) {
+      expect_identical(safe_dir_ls(path, run_globs[[index]]), sort(expected[[index]], method = "radix"))
+    }
+  }
+  expect_identical(fs_calls, 0L)
+  for (index in seq_along(other_globs)) {
+    expect_identical(safe_dir_ls(folder, other_globs[[index]]), expected[[length(run_globs) + index]])
+  }
+  expect_identical(fs_calls, length(other_globs))
+  # a directory path containing the literal keeps fs::dir_ls() and its errors
+  expect_null(dir_ls_run_glob(fs::path(folder, "sub-dir"), "*sub-dir*"))
+  expect_error(safe_dir_ls(fs::path(folder, "missing"), run_globs[[1]], max_retries = 1L), "safe_dir_ls")
+})
+
 test_that("small CSV artifacts use one vroom thread unless VROOM_THREADS is set", {
   withr::local_envvar(VROOM_THREADS = NA)
   run_info <- artifact_test_run(withr::local_tempdir())
