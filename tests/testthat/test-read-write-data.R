@@ -462,6 +462,41 @@ test_that("run-scoped listings of shared folders match fs::dir_ls without loadin
   expect_error(safe_dir_ls(fs::path(folder, "missing"), run_globs[[1]], max_retries = 1L), "safe_dir_ls")
 })
 
+test_that("run-scoped listings keep fs::dir_ls() errors for folders that cannot be read", {
+  folder <- fs::path(withr::local_tempdir(), "logs")
+  fs::dir_create(folder)
+  fs::file_create(fs::path(folder, "1111111111111111-2222222222222222-agent_best_run.csv"))
+  glob <- "*0123456789abcdef-fedcba9876543210*-agent_best_run.csv"
+  expect_identical(safe_dir_ls(folder, glob), as.character(fs::dir_ls(folder, glob = glob)))
+
+  # base list.files() returns nothing for a folder it cannot open, where fs raises
+  original_access <- file.access
+  testthat::local_mocked_bindings(
+    # Stand-in for a folder without read permission.
+    file.access = function(names, mode = 0) {
+      if (identical(as.character(names), as.character(folder)) && mode == 4) -1L else original_access(names, mode)
+    },
+    .package = "base"
+  )
+  testthat::local_mocked_bindings(
+    # Stand-in for fs::dir_ls() failing to open that folder.
+    dir_ls = function(path, glob = NULL, ...) stop("[EACCES] Failed to search directory"),
+    .package = "fs"
+  )
+  expect_error(safe_dir_ls(folder, glob, max_retries = 1L), "EACCES")
+})
+
+test_that("run-scoped listings raise for a real folder without read permission", {
+  skip_on_os("windows")
+  skip_if(identical(Sys.info()[["effective_user"]], "root"), "root can read any folder")
+  folder <- fs::path(withr::local_tempdir(), "forecasts")
+  fs::dir_create(folder)
+  fs::file_create(fs::path(folder, "0123456789abcdef-fedcba9876543210-aa-single_models.csv"))
+  Sys.chmod(folder, "000")
+  withr::defer(Sys.chmod(folder, "755"))
+  expect_error(safe_dir_ls(folder, "*0123456789abcdef-fedcba9876543210*models.csv", max_retries = 1L), "safe_dir_ls")
+})
+
 test_that("small CSV artifacts use one vroom thread unless VROOM_THREADS is set", {
   withr::local_envvar(VROOM_THREADS = NA)
   run_info <- artifact_test_run(withr::local_tempdir())

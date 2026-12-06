@@ -2423,6 +2423,7 @@ test_that("local reconciliation sends each worker only its own model's forecasts
 
   exports <- foreach_export_recorder(exported_rows_with(c("Model_ID", "Forecast")))
   testthat::local_mocked_bindings(
+    # Runs the loop in this process through the recorder, which counts the rows doParallel would export.
     par_start = function(...) list(cl = NULL, packages = character(), foreach_operator = exports$operator),
     .package = "finnts"
   )

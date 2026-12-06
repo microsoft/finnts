@@ -757,8 +757,12 @@ safe_dir_ls <- function(path, glob, max_retries = 3L) {
 #' and that literal does not occur in the directory path: the match must then
 #' begin inside the file name, so matching the file name and matching the full
 #' path select the same files. Other
-#' globs, and directories that do not exist (fs::dir_ls() raises an error for
-#' them), return `NULL` so the caller keeps using fs::dir_ls(). Hidden files
+#' globs, and directories that do not exist or cannot be read return `NULL` so
+#' the caller keeps using fs::dir_ls(), which raises an error for them: base
+#' `list.files()` silently returns nothing for a folder it cannot open. Read
+#' access is checked with one `file.access()` call rather than a second
+#' listing, so a transient open or read error on a readable mounted folder can
+#' still go unnoticed by `list.files()`. Hidden files
 #' are excluded and directories included, as in fs::dir_ls(). Paths are tidied
 #' with fs::path_tidy() and sorted in byte order, the order fs::dir_ls()
 #' returns on Linux.
@@ -774,7 +778,10 @@ dir_ls_run_glob <- function(path, glob) {
   literal <- regmatches(glob, regexpr("^\\*[A-Za-z0-9._-]+", glob))
   if (!length(literal)) return(NULL)
   directory <- as.character(fs::path_expand(path))
-  if (grepl(substring(literal, 2L), directory, fixed = TRUE) || !dir.exists(directory)) return(NULL)
+  if (grepl(substring(literal, 2L), directory, fixed = TRUE) || !dir.exists(directory) ||
+      file.access(directory, 4L) != 0L) {
+    return(NULL)
+  }
   names <- list.files(directory, pattern = utils::glob2rx(glob), all.files = FALSE, no.. = TRUE)
   names <- sort(names, method = "radix")
   as.character(fs::path_tidy(fs::path(directory, names)))

@@ -136,7 +136,9 @@ series_history_cache_key <- function(run_info, combo) {
 # nothing happens and the loop reads in sequence as before. Each chunk shares
 # one worker-side cache, so run-wide metadata is read once per chunk. Best
 # effort: a series whose read fails is not cached, so the loop's own call
-# raises the same error at the same point it always did.
+# raises the same error at the same point it always did; a pool that cannot
+# start or loses a worker caches nothing, so the loop reads every series
+# itself. Series already cached never start a pool.
 #
 # run_info: run info; combos: stored series names; run_log: one-row run log;
 # cache: environment shared with the loop. Returns NULL invisibly; the only
@@ -148,13 +150,15 @@ prefetch_series_histories <- function(run_info, combos, run_log, cache) {
     exists(series_history_cache_key(run_info, combo), envir = cache, inherits = FALSE)
   }, logical(1))
   combos <- combos[!cached]
-  cl <- series_io_pool(run_info, length(combos))
+  if (!length(combos)) return(invisible(NULL))
+  cl <- tryCatch(series_io_pool(run_info, length(combos)), error = function(e) NULL)
   if (is.null(cl)) return(invisible(NULL))
   on.exit(series_io_close(cl), add = TRUE)
   chunk_size <- ceiling(length(combos) / (4L * max(1L, length(cl))))
   chunks <- unname(split(combos, ceiling(seq_along(combos) / chunk_size)))
   items <- lapply(chunks, function(chunk) list(run_info = run_info, combos = chunk, run_log = run_log))
-  for (result in series_io_apply(cl, items, read_series_history_chunk)) {
+  results <- tryCatch(series_io_apply(cl, items, read_series_history_chunk), error = function(e) list())
+  for (result in results) {
     if (inherits(result, "error")) next
     for (key in names(result)) assign(key, result[[key]], envir = cache)
   }
@@ -1008,6 +1012,8 @@ assess_agent_run <- function(run_info, run_log, combos, cache = new.env(parent =
 
 # Keep pre-reconciliation source quality separate from delivered bottom-level
 # backtest accuracy. Never score reconciled future shapes or choose new models.
+# Bottom-series histories are read into `cache` first, on a series I/O pool on
+# mounted storage (prefetch_series_histories()), then reused by the loop.
 hierarchical_selection_result <- function(run_info, run_log, source_selections, forecasts, splits,
                                           combos = NULL, cache = new.env(parent = emptyenv())) {
   hierarchy <- read_selection_hierarchy(run_info, cache)

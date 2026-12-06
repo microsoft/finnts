@@ -79,9 +79,10 @@
   - In an 8,205-series test each of 14 workers received a 63 MB copy of the input. Prepared data is unchanged.
 - Hierarchical `final_models()` checks reconciled forecasts series by series without rescanning the whole table for each series.
   - On mounted Spark storage it reads the series' prepared histories on up to 16 driver workers instead of one at a time. Results are unchanged.
+  - If those workers cannot start or fail, it reads the histories one at a time as before.
 - Model workflows and trained models no longer carry hidden copies of the data and workflows that built them.
   - Each saved workflow previously held one series' prepared data for every recipe and every other workflow, about 17 MB in a monthly test.
-  - Saved `prep_models` workflow files and trained model files are smaller, and tuning tasks send workers less data. Forecasts are unchanged.
+  - Saved `prep_models` workflow files and trained model files are smaller, and tuning tasks send workers less data. Training forecasts are unchanged.
   - Multistep models with feature selection, and `update_forecast()` refits that change the forecast horizon, no longer carry the training data.
   - Existing runs keep their saved files until they are rerun.
 
@@ -90,6 +91,10 @@
 - Listing a run's files in a shared output folder no longer loads every file name in the folder into R.
   - `get_forecast_data()` aborted R ("recursive gc invocation") on a folder of about 650,000 files from earlier runs.
   - Run-specific listings now keep only the run's matching files; the files found are unchanged.
+  - A folder that cannot be read still raises an error instead of looking empty.
+- `update_forecast()` refits multistep models trained with feature selection on the model's own per-lag features.
+  - A saved multistep model previously pointed at the training loop's feature list, so a refit used the list of whichever model trained last for that series, often an R2 model's single horizon.
+  - For runs trained with this version, `update_forecast()` forecasts can differ from earlier versions on the same data. Runs trained by earlier versions refit as before.
 - Global models trained with `inner_parallel = TRUE` no longer run out of memory with `future` 1.76.0 to 1.82.0.
   - Those versions made every tuning task send its worker extra copies of the task's data, several GB per task for large global models.
   - Worker pools now turn this off; forecasts are unchanged.

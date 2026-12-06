@@ -354,10 +354,12 @@ prep_data <- function(run_info,
 
     # Each task receives only its series' rows as a foreach item. Referencing
     # filtered_initial_prep_tbl in the loop body would make doParallel copy
-    # every series' input to every worker. Spark tables never reach this
-    # branch (check_input_data()), so the input is a local data frame. Slices
-    # match the earlier per-task dplyr::filter(): dplyr::slice() keeps column
-    # attributes, and grouped tables use their own `[`, which regroups.
+    # every series' input to every worker. This branch reads the input as a
+    # local data frame; Spark tables are meant for parallel_processing =
+    # "spark", which takes the branch below. Slices match the earlier per-task
+    # dplyr::filter(): dplyr::slice() keeps column attributes (`!!rows` so an
+    # input column named `rows` is never used as the index), and grouped
+    # tables use their own `[`, which regroups.
     combo_tbl <- filtered_initial_prep_tbl %>%
       dplyr::select(Combo) %>%
       dplyr::distinct()
@@ -370,7 +372,7 @@ prep_data <- function(run_info,
       if (dplyr::is_grouped_df(filtered_initial_prep_tbl)) {
         filtered_initial_prep_tbl[rows, , drop = FALSE]
       } else {
-        dplyr::slice(filtered_initial_prep_tbl, rows)
+        dplyr::slice(filtered_initial_prep_tbl, !!rows)
       }
     })
 

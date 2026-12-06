@@ -253,6 +253,7 @@ test_that("prep_data on a local pool sends each worker only its own series' inpu
   )
   exports <- foreach_export_recorder(exported_rows_with(c("Combo", "Target")))
   testthat::local_mocked_bindings(
+    # Runs the loop in this process through the recorder, which counts the rows doParallel would export.
     par_start = function(...) list(cl = NULL, packages = character(), foreach_operator = exports$operator),
     .package = "finnts"
   )
@@ -269,6 +270,31 @@ test_that("prep_data on a local pool sends each worker only its own series' inpu
   prepped <- get_prepped_data(run_info, recipe = "R1")
   expect_setequal(unique(prepped$Combo), c("A", "B", "C"))
   for (combo in c("A", "B", "C")) {
+    history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
+    source <- data_tbl %>% dplyr::filter(id == combo) %>% dplyr::arrange(Date)
+    expect_equal(history$Target, source$value, info = combo)
+  }
+})
+
+test_that("prep_data gives each series its own rows when the input has a column named rows", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  data_tbl <- tibble::tibble(
+    id = rep(c("A", "B"), each = length(dates)),
+    Date = rep(dates, 2),
+    value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates)),
+    rows = 1
+  )
+  run_info <- set_run_info(project_name = "prep_rows_column", run_name = "seq", path = withr::local_tempdir())
+
+  prep_data(
+    run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, external_regressors = "rows", recipes_to_run = "R1",
+    stationary = FALSE
+  )
+
+  prepped <- get_prepped_data(run_info, recipe = "R1")
+  expect_setequal(unique(prepped$Combo), c("A", "B"))
+  for (combo in c("A", "B")) {
     history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
     source <- data_tbl %>% dplyr::filter(id == combo) %>% dplyr::arrange(Date)
     expect_equal(history$Target, source$value, info = combo)

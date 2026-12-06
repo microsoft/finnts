@@ -274,9 +274,13 @@ test_that("saved model workflows hold only the argument values they use", {
 })
 
 test_that("rebinding captured frames keeps only the values each expression uses", {
+  # Returns a spec-like args list and recipe-like steps whose quosures and
+  # formula capture function frames holding a large unused vector, as model
+  # builders' frames do.
   build <- function() {
     large <- stats::runif(2e5)
     used <- 3
+    # Inner frame, so rebinding must also look up values in enclosing frames.
     nested <- function() {
       local_value <- 2
       list(

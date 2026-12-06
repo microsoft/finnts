@@ -307,6 +307,7 @@ test_that("reconciled validation reads each series history once, on a pool when 
 
   dispatched <- 0L
   testthat::local_mocked_bindings(
+    # A stand-in pool: chunk tasks run in this process and their reads count as pool reads.
     series_io_pool = function(run_info, n) "stub-pool",
     series_io_close = function(cl) invisible(NULL),
     series_io_apply = function(cl, items, task) {
@@ -334,6 +335,47 @@ test_that("reconciled validation reads each series history once, on a pool when 
   expect_identical(dispatched, 0L)
 })
 
+test_that("reconciled validation falls back to sequential reads when the series I/O pool fails", {
+  case <- reconciled_validation_case(withr::local_tempdir())
+  # Run both validation loops with one shared cache, as final_models() does.
+  run_checks <- function() {
+    cache <- new.env(parent = emptyenv())
+    list(
+      complete = complete_reconciled_forecast(case$forecasts, case$run_info, case$run_log, case$splits, FALSE, cache),
+      selection = hierarchical_selection_result(case$run_info, case$run_log, list(), case$forecasts, case$splits,
+        cache = cache)
+    )
+  }
+  sequential <- run_checks()
+  expect_true(sequential$complete)
+
+  for (failure in c("start", "apply")) {
+    local({
+      # A pool that cannot start, or loses a worker connection mid-call.
+      testthat::local_mocked_bindings(
+        series_io_pool = function(run_info, n) if (failure == "start") stop("pool start failed") else "stub-pool",
+        series_io_close = function(cl) invisible(NULL),
+        series_io_apply = function(cl, items, task) stop("worker connection lost")
+      )
+      expect_identical(run_checks(), sequential)
+    })
+  }
+
+  # Series already in the cache never ask for a pool.
+  pool_requests <- 0L
+  testthat::local_mocked_bindings(
+    series_io_pool = function(run_info, n) {
+      pool_requests <<- pool_requests + 1L
+      NULL
+    }
+  )
+  cache <- new.env(parent = emptyenv())
+  stored <- c("A", "B", "C", "D")
+  for (combo in stored) read_series_history(case$run_info, combo, case$run_log, cache)
+  prefetch_series_histories(case$run_info, stored, case$run_log, cache)
+  expect_identical(pool_requests, 0L)
+})
+
 test_that("installed reconciled validation reads histories on real series I/O workers", {
   package_path <- getNamespaceInfo(asNamespace("finnts"), "path")
   skip_if_not(file.exists(file.path(package_path, "Meta", "package.rds")),
@@ -355,6 +397,8 @@ test_that("installed reconciled validation reads histories on real series I/O wo
   original_read <- read_exact_artifact
   driver_reads <- 0L
   local_mocked_bindings(
+    # A real two-worker pool for these four series (production needs 100+ on
+    # mounted storage); history reads in this process are counted.
     series_io_workers = function(run_info, n) 2L,
     read_exact_artifact = function(run_info, file_list = NULL, ...) {
       if (any(grepl("-R1[.]csv$", file_list))) driver_reads <<- driver_reads + 1L
