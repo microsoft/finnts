@@ -253,8 +253,9 @@ test_that("prep_data on a local pool sends each worker only its own series' inpu
   )
   exports <- foreach_export_recorder(exported_rows_with(c("Combo", "Target")))
   testthat::local_mocked_bindings(
-    # Runs the loop in this process through the recorder, which counts the rows doParallel would export.
-    par_start = function(...) list(cl = NULL, packages = character(), foreach_operator = exports$operator),
+    # A stand-in pool: the loop runs in this process through the recorder,
+    # which counts the rows doParallel would export.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = exports$operator),
     .package = "finnts"
   )
   run_info <- set_run_info(project_name = "prep_exports", run_name = "local", path = withr::local_tempdir())
@@ -276,6 +277,40 @@ test_that("prep_data on a local pool sends each worker only its own series' inpu
   }
 })
 
+test_that("sequential prep_data filters each series' input inside the loop", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  data_tbl <- tibble::tibble(
+    id = rep(c("A", "B", "C"), each = length(dates)),
+    Date = rep(dates, 3),
+    value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates), 300 + 3 * seq_along(dates))
+  )
+  # Preps the input with a recorder for the per-series loop items, either
+  # without a pool or with a stand-in pool. Returns the recorded items and
+  # the prepared R1 data.
+  prep_with <- function(cl, name) {
+    items <- foreach_item_recorder("initial_prep_combo_tbl")
+    testthat::local_mocked_bindings(
+      par_start = function(...) list(cl = cl, packages = character(), foreach_operator = items$operator),
+      .package = "finnts"
+    )
+    run_info <- set_run_info(project_name = "prep_sequential", run_name = name, path = withr::local_tempdir())
+    prep_data(
+      run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+      date_type = "month", forecast_horizon = 3, recipes_to_run = "R1", stationary = FALSE
+    )
+    prepped <- get_prepped_data(run_info, recipe = "R1")
+    list(items = items$values, prepped = as.data.frame(prepped[order(prepped$Combo, prepped$Date), ]))
+  }
+
+  pooled <- prep_with("stub-pool", "pool")
+  sequential <- prep_with(NULL, "seq")
+
+  expect_true(all(vapply(pooled$items[[1]], is.data.frame, logical(1))))
+  # previously every series' rows were copied before the loop and kept until it ended
+  expect_false(any(vapply(sequential$items[[1]], is.data.frame, logical(1))))
+  expect_identical(sequential$prepped, pooled$prepped)
+})
+
 test_that("prep_data gives each series its own rows when the input has a column named rows", {
   dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
   data_tbl <- tibble::tibble(
@@ -283,6 +318,11 @@ test_that("prep_data gives each series its own rows when the input has a column 
     Date = rep(dates, 2),
     value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates)),
     rows = 1
+  )
+  testthat::local_mocked_bindings(
+    # A stand-in pool, so the per-series slices are built; the loop runs in this process.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = foreach::`%do%`),
+    .package = "finnts"
   )
   run_info <- set_run_info(project_name = "prep_rows_column", run_name = "seq", path = withr::local_tempdir())
 

@@ -352,29 +352,38 @@ prep_data <- function(run_info,
     packages <- par_info$packages
     `%op%` <- par_info$foreach_operator
 
-    # Each task receives only its series' rows as a foreach item. Referencing
-    # filtered_initial_prep_tbl in the loop body would make doParallel copy
-    # every series' input to every worker. This branch reads the input as a
-    # local data frame; Spark tables are meant for parallel_processing =
-    # "spark", which takes the branch below. Slices match the earlier per-task
-    # dplyr::filter(): dplyr::slice() keeps column attributes (`!!rows` so an
-    # input column named `rows` is never used as the index), and grouped
-    # tables use their own `[`, which regroups.
+    # On a pool each task receives only its series' rows as a foreach item.
+    # Referencing filtered_initial_prep_tbl in the loop body would make
+    # doParallel copy every series' input to every worker. Without a pool the
+    # loop runs in this process, so each task filters its own series from
+    # `sequential_input` instead, as before: building every slice up front
+    # would keep a second copy of the input for the whole loop.
+    # `sequential_input` is NULL on a pool, so nothing extra is exported. This
+    # branch reads the input as a local data frame; Spark tables are meant for
+    # parallel_processing = "spark", which takes the branch below. Pool slices
+    # match the per-task dplyr::filter(): dplyr::slice() keeps column
+    # attributes (`!!rows` so an input column named `rows` is never used as the
+    # index), and grouped tables use their own `[`, which regroups.
     combo_tbl <- filtered_initial_prep_tbl %>%
       dplyr::select(Combo) %>%
       dplyr::distinct()
-    combo_levels <- unique(combo_tbl$Combo)
-    combo_rows <- unname(split(
-      seq_len(nrow(filtered_initial_prep_tbl)),
-      factor(filtered_initial_prep_tbl$Combo, levels = combo_levels)
-    ))
-    combo_inputs <- lapply(combo_rows[match(combo_tbl$Combo, combo_levels)], function(rows) {
-      if (dplyr::is_grouped_df(filtered_initial_prep_tbl)) {
-        filtered_initial_prep_tbl[rows, , drop = FALSE]
-      } else {
-        dplyr::slice(filtered_initial_prep_tbl, !!rows)
-      }
-    })
+    sequential_input <- if (is.null(cl)) filtered_initial_prep_tbl else NULL
+    combo_inputs <- if (is.null(cl)) {
+      vector("list", nrow(combo_tbl))
+    } else {
+      combo_levels <- unique(combo_tbl$Combo)
+      combo_rows <- unname(split(
+        seq_len(nrow(filtered_initial_prep_tbl)),
+        factor(filtered_initial_prep_tbl$Combo, levels = combo_levels)
+      ))
+      lapply(combo_rows[match(combo_tbl$Combo, combo_levels)], function(rows) {
+        if (dplyr::is_grouped_df(filtered_initial_prep_tbl)) {
+          filtered_initial_prep_tbl[rows, , drop = FALSE]
+        } else {
+          dplyr::slice(filtered_initial_prep_tbl, !!rows)
+        }
+      })
+    }
 
     # submit tasks
     final_data <- foreach::foreach(
@@ -398,6 +407,12 @@ prep_data <- function(run_info,
           Combo = combo,
           Combo_Hash = hash_data(combo)
         )
+
+        if (!is.null(sequential_input)) {
+          initial_prep_combo_tbl <- sequential_input %>%
+            dplyr::filter(Combo == combo) %>%
+            dplyr::collect()
+        }
 
         # build join table for xregs that have future values globally
         xregs_future_tbl <- initial_prep_combo_tbl %>%

@@ -742,6 +742,23 @@ custom_reconciliation_coverage <- function(forecasts, metadata, splits, custom_r
     invisible()
 }
 
+#' Select one model's rows for local hierarchical reconciliation
+#'
+#' @param model A Model_ID, or `"Best-Model"` for the selected best-model rows.
+#' @param forecasts Unreconciled forecast table with `Model_ID` and
+#'   `Best_Model` columns.
+#'
+#' @return The rows of `forecasts` the model's reconciliation task uses, in
+#'   their original order.
+#' @noRd
+reconcile_model_rows <- function(model, forecasts) {
+  if (model == "Best-Model") {
+    forecasts %>% dplyr::filter(Best_Model == "Yes")
+  } else {
+    forecasts %>% dplyr::filter(Model_ID == model)
+  }
+}
+
 #' Reconcile hierarchical forecasts down to lowest bottoms up level
 #'
 #' @param run_info run info
@@ -769,10 +786,12 @@ custom_reconciliation_coverage <- function(forecasts, metadata, splits, custom_r
 #'   collected or rescanned per check. Reconciled output is written to the
 #'   existing forecast artifact path.
 #'
-#'   Sequential and local-pool runs read the forecasts once on the driver and
-#'   give each model's task only that model's rows (the best-model rows for
-#'   `"Best-Model"`); only the snaive rows that fill missing nodes are shared
-#'   by every worker. Each worker therefore never holds the full forecast table.
+#'   Local-pool runs read the forecasts once on the driver and give each
+#'   model's task only that model's rows (the best-model rows for
+#'   `"Best-Model"`, see `reconcile_model_rows()`); only the snaive rows that
+#'   fill missing nodes are shared by every worker, so no worker holds the full
+#'   forecast table. Sequential runs filter each model's rows inside the loop,
+#'   so the driver never holds a second copy of the table.
 #'
 #' @return hierarchy structure
 #' @noRd
@@ -915,17 +934,20 @@ reconcile_hierarchical_data <- function(run_info,
     packages <- par_info$packages
     `%op%` <- par_info$foreach_operator
 
-    # Each task receives only its model's forecasts as a foreach item, plus the
-    # snaive rows that fill missing nodes. Referencing unreconciled_tbl in the
-    # loop body would make doParallel copy every model's forecasts to every
-    # worker (num_cores copies of the whole table).
-    model_forecasts <- lapply(model_list, function(model) {
-      if (model == "Best-Model") {
-        unreconciled_tbl %>% dplyr::filter(Best_Model == "Yes")
-      } else {
-        unreconciled_tbl %>% dplyr::filter(Model_ID == model)
-      }
-    })
+    # On a pool each task receives only its model's forecasts as a foreach
+    # item, plus the snaive rows that fill missing nodes. Referencing
+    # unreconciled_tbl in the loop body would make doParallel copy every
+    # model's forecasts to every worker (num_cores copies of the whole table).
+    # Without a pool the loop runs in this process, so each task filters its
+    # own model from `sequential_tbl` instead: slicing every model up front
+    # would hold the table twice. `sequential_tbl` is NULL on a pool, so
+    # nothing extra is exported.
+    sequential_tbl <- if (is.null(cl)) unreconciled_tbl else NULL
+    model_forecasts <- if (is.null(cl)) {
+      vector("list", length(model_list))
+    } else {
+      lapply(model_list, reconcile_model_rows, forecasts = unreconciled_tbl)
+    }
     snaive_forecasts <- unreconciled_tbl %>%
       dplyr::filter(Model_Name == "snaive")
     rm(unreconciled_tbl)
@@ -949,6 +971,9 @@ reconcile_hierarchical_data <- function(run_info,
 
         tryCatch(
           {
+            if (!is.null(sequential_tbl)) {
+              model_forecast_tbl <- reconcile_model_rows(model, sequential_tbl)
+            }
             model_tbl <- model_forecast_tbl %>%
               dplyr::left_join(model_train_test_tbl %>% dplyr::select(Run_Type, Train_Test_ID),
                 by = "Train_Test_ID"

@@ -28,3 +28,20 @@ exported_rows_with <- function(columns) {
     sum(rows)
   }
 }
+
+# foreach operator for par_start() mocks that records the values a loop
+# receives for its `item` argument (the whole list, evaluated as foreach
+# would) and then runs the loop sequentially with %do%. Returns an
+# environment: use `$operator` as the mocked foreach operator and read
+# `$values`, one list per loop.
+foreach_item_recorder <- function(item) {
+  state <- new.env()
+  state$values <- list()
+  state$operator <- function(obj, ex) {
+    body <- substitute(ex)
+    envir <- parent.frame()
+    state$values[[length(state$values) + 1L]] <- eval(obj$args[[item]], obj$evalenv)
+    eval(bquote(foreach::`%do%`(.(obj), .(body))), envir)
+  }
+  state
+}

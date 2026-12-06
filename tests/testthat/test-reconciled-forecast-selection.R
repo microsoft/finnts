@@ -282,6 +282,8 @@ test_that("reconciled validation reads each series history once, on a pool when 
   reads <- c(pool = 0L, loop = 0L)
   prefetching <- FALSE
   testthat::local_mocked_bindings(
+    # Counts prepared-history reads, as pool reads while a stand-in pool runs
+    # chunk tasks (`prefetching`) and as loop reads otherwise.
     read_exact_artifact = function(run_info, file_list = NULL, ...) {
       if (any(grepl("-R1[.]csv$", file_list))) {
         slot <- if (prefetching) "pool" else "loop"
