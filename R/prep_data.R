@@ -363,8 +363,11 @@ prep_data <- function(run_info,
     # parallel_processing = "spark", which takes the branch below. Pool slices
     # match the per-task dplyr::filter(): dplyr::slice() keeps column
     # attributes (`!!rows` so an input column named `rows` is never used as the
-    # index), and grouped tables use their own `[`, which regroups.
+    # index), and grouped tables use their own `[`, which regroups. `combo_tbl`
+    # is ungrouped so its task order matches `combo_inputs`: a grouped table
+    # would split tasks in sorted group order instead of input order.
     combo_tbl <- filtered_initial_prep_tbl %>%
+      dplyr::ungroup() %>%
       dplyr::select(Combo) %>%
       dplyr::distinct()
     sequential_input <- if (is.null(cl)) filtered_initial_prep_tbl else NULL

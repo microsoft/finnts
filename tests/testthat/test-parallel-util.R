@@ -172,8 +172,12 @@ test_that("tune futures on a local pool send workers no gc closures carrying the
   expect_gt(length(sent), 0)
   bodies <- vapply(sent, `[[`, character(1), "body")
   sizes <- vapply(sent, `[[`, numeric(1), "size")
-  expect_false(any(grepl("future-gc|future-clearing-cluster-worker", bodies)))
-  expect_lt(max(sizes), 1e6)
+  calls <- paste(sprintf("%.0f bytes: %s", sizes, substr(bodies, 1, 160)), collapse = "\n")
+  expect_false(any(grepl("future-gc|future-clearing-cluster-worker", bodies)), info = calls)
+  # A gc closure carries the future with both splits. Other worker calls carry
+  # no split; R-devel sends one of about 2.5 MB, so the bound is half a split.
+  expect_lt(max(sizes), length(serialize(resamples[[1]], NULL)) / 2,
+    label = paste0("largest worker call (bytes); calls sent:\n", calls))
 })
 
 # Mock parallelly::availableCores() as a host that allows `limit` cores and

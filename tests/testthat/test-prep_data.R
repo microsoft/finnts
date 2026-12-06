@@ -341,6 +341,38 @@ test_that("prep_data gives each series its own rows when the input has a column 
   }
 })
 
+test_that("prep_data on a local pool pairs each task with its series when grouped input is out of order", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  # numeric ids in descending order, grouped: a grouped combo table would split
+  # tasks in sorted group order while the per-series inputs follow input order
+  data_tbl <- tibble::tibble(
+    id = rep(c(2, 1), each = length(dates)),
+    Date = rep(dates, 2),
+    value = c(200 + 2 * seq_along(dates), 100 + seq_along(dates))
+  ) %>%
+    dplyr::group_by(id)
+  testthat::local_mocked_bindings(
+    # A stand-in pool, so the per-series slices are built; the loop runs in this process.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = foreach::`%do%`),
+    .package = "finnts"
+  )
+  run_info <- set_run_info(project_name = "prep_grouped_order", run_name = "pool", path = withr::local_tempdir())
+
+  prep_data(
+    run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, hist_start_date = min(dates), hist_end_date = max(dates),
+    recipes_to_run = "R1", stationary = FALSE
+  )
+
+  prepped <- get_prepped_data(run_info, recipe = "R1")
+  expect_setequal(unique(prepped$Combo), c("1", "2"))
+  for (combo in c("1", "2")) {
+    history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
+    source <- data_tbl %>% dplyr::ungroup() %>% dplyr::filter(id == as.numeric(combo)) %>% dplyr::arrange(Date)
+    expect_equal(history$Target, source$value, info = combo)
+  }
+})
+
 # Stand-in for sparklyr::spark_apply() in prep_data() tests: computes the
 # grouped worker's result with spark_apply_grouped_result() and wraps it in a
 # lazy stand-in that only dplyr::collect() turns into a data frame, like a
