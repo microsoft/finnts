@@ -464,5 +464,6 @@ test_that("the I/O spy counts wrapper and filesystem discovery separately", {
   expect_length(files, 1L)
   expect_equal(tracker$listings, 1L)
   expect_equal(tracker$directory_listings, 1L)
-  expect_identical(tracker$directory_calls[[1]]$api, "fs::dir_ls")
+  # run-scoped globs list with base R (see dir_ls_run_glob())
+  expect_identical(tracker$directory_calls[[1]]$api, "base::list.files")
 })

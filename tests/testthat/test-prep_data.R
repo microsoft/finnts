@@ -244,6 +244,135 @@ test_that("prep_data cleans outliers and missing values beside a one-observation
   expect_true(all(is.na(sparse_tbl$Target_Original[sparse_tbl$Date > as.Date("2026-10-01")])))
 })
 
+test_that("prep_data on a local pool sends each worker only its own series' input", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  data_tbl <- tibble::tibble(
+    id = rep(c("A", "B", "C"), each = length(dates)),
+    Date = rep(dates, 3),
+    value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates), 300 + 3 * seq_along(dates))
+  )
+  exports <- foreach_export_recorder(exported_rows_with(c("Combo", "Target")))
+  testthat::local_mocked_bindings(
+    # A stand-in pool: the loop runs in this process through the recorder,
+    # which counts the rows doParallel would export.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = exports$operator),
+    .package = "finnts"
+  )
+  run_info <- set_run_info(project_name = "prep_exports", run_name = "local", path = withr::local_tempdir())
+
+  prep_data(
+    run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, recipes_to_run = "R1", stationary = FALSE,
+    parallel_processing = "local_machine", num_cores = 2
+  )
+
+  # previously every worker received all three series' input rows
+  expect_identical(exports$values, 0L)
+  prepped <- get_prepped_data(run_info, recipe = "R1")
+  expect_setequal(unique(prepped$Combo), c("A", "B", "C"))
+  for (combo in c("A", "B", "C")) {
+    history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
+    source <- data_tbl %>% dplyr::filter(id == combo) %>% dplyr::arrange(Date)
+    expect_equal(history$Target, source$value, info = combo)
+  }
+})
+
+test_that("sequential prep_data filters each series' input inside the loop", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  data_tbl <- tibble::tibble(
+    id = rep(c("A", "B", "C"), each = length(dates)),
+    Date = rep(dates, 3),
+    value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates), 300 + 3 * seq_along(dates))
+  )
+  # Preps the input with a recorder for the per-series loop items, either
+  # without a pool or with a stand-in pool. Returns the recorded items and
+  # the prepared R1 data.
+  prep_with <- function(cl, name) {
+    items <- foreach_item_recorder("initial_prep_combo_tbl")
+    testthat::local_mocked_bindings(
+      par_start = function(...) list(cl = cl, packages = character(), foreach_operator = items$operator),
+      .package = "finnts"
+    )
+    run_info <- set_run_info(project_name = "prep_sequential", run_name = name, path = withr::local_tempdir())
+    prep_data(
+      run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+      date_type = "month", forecast_horizon = 3, recipes_to_run = "R1", stationary = FALSE
+    )
+    prepped <- get_prepped_data(run_info, recipe = "R1")
+    list(items = items$values, prepped = as.data.frame(prepped[order(prepped$Combo, prepped$Date), ]))
+  }
+
+  pooled <- prep_with("stub-pool", "pool")
+  sequential <- prep_with(NULL, "seq")
+
+  expect_true(all(vapply(pooled$items[[1]], is.data.frame, logical(1))))
+  # previously every series' rows were copied before the loop and kept until it ended
+  expect_false(any(vapply(sequential$items[[1]], is.data.frame, logical(1))))
+  expect_identical(sequential$prepped, pooled$prepped)
+})
+
+test_that("prep_data gives each series its own rows when the input has a column named rows", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  data_tbl <- tibble::tibble(
+    id = rep(c("A", "B"), each = length(dates)),
+    Date = rep(dates, 2),
+    value = c(100 + seq_along(dates), 200 + 2 * seq_along(dates)),
+    rows = 1
+  )
+  testthat::local_mocked_bindings(
+    # A stand-in pool, so the per-series slices are built; the loop runs in this process.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = foreach::`%do%`),
+    .package = "finnts"
+  )
+  run_info <- set_run_info(project_name = "prep_rows_column", run_name = "seq", path = withr::local_tempdir())
+
+  prep_data(
+    run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, external_regressors = "rows", recipes_to_run = "R1",
+    stationary = FALSE
+  )
+
+  prepped <- get_prepped_data(run_info, recipe = "R1")
+  expect_setequal(unique(prepped$Combo), c("A", "B"))
+  for (combo in c("A", "B")) {
+    history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
+    source <- data_tbl %>% dplyr::filter(id == combo) %>% dplyr::arrange(Date)
+    expect_equal(history$Target, source$value, info = combo)
+  }
+})
+
+test_that("prep_data on a local pool pairs each task with its series when grouped input is out of order", {
+  dates <- seq.Date(as.Date("2022-01-01"), as.Date("2024-12-01"), by = "month")
+  # numeric ids in descending order, grouped: a grouped combo table would split
+  # tasks in sorted group order while the per-series inputs follow input order
+  data_tbl <- tibble::tibble(
+    id = rep(c(2, 1), each = length(dates)),
+    Date = rep(dates, 2),
+    value = c(200 + 2 * seq_along(dates), 100 + seq_along(dates))
+  ) %>%
+    dplyr::group_by(id)
+  testthat::local_mocked_bindings(
+    # A stand-in pool, so the per-series slices are built; the loop runs in this process.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = foreach::`%do%`),
+    .package = "finnts"
+  )
+  run_info <- set_run_info(project_name = "prep_grouped_order", run_name = "pool", path = withr::local_tempdir())
+
+  prep_data(
+    run_info = run_info, input_data = data_tbl, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, hist_start_date = min(dates), hist_end_date = max(dates),
+    recipes_to_run = "R1", stationary = FALSE
+  )
+
+  prepped <- get_prepped_data(run_info, recipe = "R1")
+  expect_setequal(unique(prepped$Combo), c("1", "2"))
+  for (combo in c("1", "2")) {
+    history <- prepped %>% dplyr::filter(Combo == combo, !is.na(Target)) %>% dplyr::arrange(Date)
+    source <- data_tbl %>% dplyr::ungroup() %>% dplyr::filter(id == as.numeric(combo)) %>% dplyr::arrange(Date)
+    expect_equal(history$Target, source$value, info = combo)
+  }
+})
+
 # Stand-in for sparklyr::spark_apply() in prep_data() tests: computes the
 # grouped worker's result with spark_apply_grouped_result() and wraps it in a
 # lazy stand-in that only dplyr::collect() turns into a data frame, like a

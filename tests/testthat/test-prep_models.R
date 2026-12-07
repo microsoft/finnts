@@ -207,3 +207,109 @@ test_that("yearly defaults fit supported seasonal workflows", {
     expect_no_error(generics::fit(workflows[[model_name]], train_data))
   }
 })
+
+# Quosures and formulas in a workflow's model spec and recipe steps, each with
+# the names its expression uses and the environment it is bound to.
+workflow_bound_expressions <- function(workflow) {
+  found <- list()
+  walk <- function(x) {
+    if (rlang::is_quosure(x)) {
+      found[[length(found) + 1L]] <<- list(names = all.names(rlang::quo_get_expr(x)), env = rlang::quo_get_env(x))
+    } else if (inherits(x, "formula")) {
+      found[[length(found) + 1L]] <<- list(names = all.names(x), env = environment(x))
+    } else if (is.list(x) && !is.data.frame(x)) {
+      lapply(x, walk)
+    }
+    invisible(NULL)
+  }
+  walk(workflows::extract_spec_parsnip(workflow))
+  walk(workflows::extract_preprocessor(workflow)$steps)
+  found
+}
+
+test_that("saved model workflows hold only the argument values they use", {
+  run_path <- withr::local_tempdir()
+  run_info <- set_run_info(
+    project_name = "workflow_environments",
+    run_name = "test",
+    path = run_path,
+    add_unique_id = FALSE
+  )
+  prep_data(
+    run_info = run_info,
+    input_data = seasonal_period_test_data(),
+    combo_variables = "id",
+    target_variable = "value",
+    date_type = "month",
+    forecast_horizon = 2,
+    recipes_to_run = "R1"
+  )
+  prep_models(
+    run_info = run_info,
+    back_test_scenarios = 2,
+    models_to_run = c("arima", "glmnet"),
+    run_ensemble_models = FALSE,
+    num_hyperparameters = 1
+  )
+
+  prepared_models <- get_prepped_models(run_info)
+  workflow_tbl <- prepared_models$Data[[which(prepared_models$Type == "Model_Workflows")]]
+  expect_setequal(workflow_tbl$Model_Name, c("arima", "glmnet"))
+
+  # Previously each environment was the builder's frame, holding the training
+  # data, recipes and (through unforced arguments) model_workflows()' frame.
+  for (index in seq_len(nrow(workflow_tbl))) {
+    for (bound in workflow_bound_expressions(workflow_tbl$Model_Workflow[[index]])) {
+      if (!identical(topenv(bound$env), bound$env)) {
+        expect_true(all(ls(bound$env, all.names = TRUE) %in% bound$names), info = workflow_tbl$Model_Name[[index]])
+      }
+    }
+  }
+
+  arima_workflow <- workflow_tbl$Model_Workflow[[which(workflow_tbl$Model_Name == "arima")]]
+  expect_equal(rlang::eval_tidy(workflows::extract_spec_parsnip(arima_workflow)$args$seasonal_period), 12)
+  training_data <- get_prepped_data(run_info, recipe = "R1") %>%
+    dplyr::filter(!is.na(Target))
+  expect_no_error(generics::fit(arima_workflow, training_data))
+})
+
+test_that("rebinding captured frames keeps only the values each expression uses", {
+  # Returns a spec-like args list and recipe-like steps whose quosures and
+  # formula capture function frames holding a large unused vector, as model
+  # builders' frames do.
+  build <- function() {
+    large <- stats::runif(2e5)
+    used <- 3
+    # Inner frame, so rebinding must also look up values in enclosing frames.
+    nested <- function() {
+      local_value <- 2
+      list(
+        args = list(
+          value = rlang::quo(used + local_value),
+          placeholder = rlang::quo(tune::tune()),
+          empty = rlang::quo(NULL)
+        ),
+        steps = list(structure(
+          list(terms = rlang::quos(used), fn = ~ .x * used, data = data.frame(large = 1)),
+          class = c("step_test", "step")
+        ))
+      )
+    }
+    nested()
+  }
+  captured <- build()
+  rebound <- rebind_captured_frames(captured)
+
+  expect_gt(length(serialize(captured, NULL)), 1.5e6)
+  expect_lt(length(serialize(rebound, NULL)), 1e5)
+  expect_equal(rlang::eval_tidy(rebound$args$value), 5)
+  expect_setequal(ls(rlang::quo_get_env(rebound$args$value)), c("local_value", "used"))
+  expect_identical(ls(rlang::quo_get_env(rebound$args$placeholder)), character())
+  expect_identical(rlang::quo_get_expr(rebound$args$placeholder), quote(tune::tune()))
+  expect_null(rlang::eval_tidy(rebound$args$empty))
+  expect_s3_class(rebound$steps[[1]], "step_test")
+  expect_true(rlang::is_quosures(rebound$steps[[1]]$terms))
+  expect_identical(ls(rlang::quo_get_env(rebound$steps[[1]]$terms[[1]])), "used")
+  expect_identical(ls(environment(rebound$steps[[1]]$fn)), "used")
+  expect_identical(rebound$steps[[1]]$data, captured$steps[[1]]$data)
+})

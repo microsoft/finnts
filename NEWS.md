@@ -1,4 +1,4 @@
-# finnts 0.7.0.9024 (DEVELOPMENT VERSION)
+# finnts 0.7.0.9025 (DEVELOPMENT VERSION)
 
 ## Improvements
 
@@ -70,9 +70,38 @@
 - Drops the `plyr` and `gtools` dependencies; average model IDs and combined CSV reads are unchanged.
 - Automatic MARS tuning skips exhaustive pruning, which can exceed 15 minutes per fit; MARS grids and forecasts change once.
   - Saved runs keep their chosen pruning when `update_forecast()` refits without retuning.
+- Global model tuning sends each worker only its own validation split instead of all of them.
+  - In an 8,205-series Synapse test, training peaked at 40 instead of 72 GB and took 56 instead of 62 minutes.
+  - Forecasts were identical in that test.
+  - In rare near-ties, global xgboost can pick different hyperparameters, because a split's later candidates now continue its random draws.
+- Hierarchical reconciliation on a local machine sends each worker only its own model's forecasts, not every model's.
+  - Large hierarchies reconciled with many local workers could run out of memory. Reconciled forecasts are unchanged.
+- `prep_data()` on a local machine sends each worker only its own series' input rows instead of the whole input.
+  - In an 8,205-series test each of 14 workers received a 63 MB copy of the input. Prepared data is unchanged.
+- Hierarchical `final_models()` checks reconciled forecasts series by series without rescanning the whole table for each series. Results are unchanged.
+  - On mounted Spark storage it reads series' prepared histories on up to 16 driver workers, not one at a time.
+  - If those workers cannot start or fail, it reads the histories one at a time as before.
+- Model workflows and trained models no longer carry hidden copies of the data and workflows that built them.
+  - Each saved workflow previously held one series' data for every recipe and every other workflow (17 MB in a test).
+  - Saved `prep_models` workflow files and trained model files are smaller, and tuning tasks send less data. Training forecasts are unchanged.
+  - Multistep models with feature selection, and `update_forecast()` refits that change the forecast horizon, no longer carry the training data.
+  - Existing runs keep their saved files until they are rerun.
 
 ## Bug Fixes
 
+- Listing a run's files in a shared output folder no longer loads every file name in the folder into R.
+  - `get_forecast_data()` aborted R ("recursive gc invocation") on a folder of about 650,000 files from earlier runs.
+  - Run-specific listings now keep only the run's matching files; the files found are unchanged.
+  - A folder that cannot be read still raises an error instead of looking empty.
+- `update_forecast()` refits multistep models trained with feature selection on the model's own per-lag features.
+  - A saved multistep model previously pointed at the training loop's shared feature list.
+  - A refit then used the features of whichever model trained last for that series, often an R2 model's single horizon.
+  - For runs trained with this version, `update_forecast()` forecasts can differ from earlier versions on the same data.
+  - Runs trained by earlier versions refit as before.
+- Global models trained with `inner_parallel = TRUE` no longer run out of memory with `future` 1.76.0 to 1.82.0.
+  - Those versions made each tuning task send its worker extra copies of its data, several GB for large global models.
+  - Worker pools now turn this off; forecasts are unchanged.
+  - finnts now requires `future` 1.67.0 or later; earlier versions send similar copies.
 - `prep_data()` no longer stops with "need at least two non-NA values to interpolate" when cleaning sparse series.
   - This happened when `clean_outliers` and `clean_missing_values` were both `TRUE` and a series had fewer than two observed values.
   - That series keeps its uncleaned target in `Target_Original`, as other columns with too few values already did.

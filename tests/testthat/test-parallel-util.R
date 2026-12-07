@@ -140,6 +140,46 @@ test_that("a stage that fails after starting a local pool stops it and restores 
   expect_false(any(parallel_util_running(pids)))
 })
 
+test_that("tune futures on a local pool send workers no gc closures carrying their data", {
+  skip_on_cran()
+  old_plan <- future::plan(future::sequential)
+  withr::defer(future::plan(old_plan))
+  cl <- parallel::makeCluster(1)
+  withr::defer(try(parallel::stopCluster(cl), silent = TRUE))
+  par_future_register(cl)
+  withr::defer(par_future_restore(cl))
+
+  # Tracer callback: records the serialized size and body of each function
+  # parallel::clusterCall() sends to a worker. future sends the future itself
+  # through its own copy of sendCall(), so only extra worker calls are recorded.
+  sent <- list()
+  record <- function(fun) {
+    sent[[length(sent) + 1L]] <<- list(
+      size = length(serialize(fun, NULL)),
+      body = paste(deparse(body(fun)), collapse = " ")
+    )
+  }
+  suppressMessages(trace("sendCall", tracer = bquote(.(record)(fun)),
+    where = asNamespace("parallel"), print = FALSE))
+  withr::defer(suppressMessages(untrace("sendCall", where = asNamespace("parallel"))))
+
+  # tune 2.x sends its resamples to future_lapply() as a global; about 20 MB here
+  resamples <- list(stats::runif(1.25e6), stats::runif(1.25e6))
+  lengths <- future.apply::future_lapply(seq_along(resamples),
+    function(i, splits) length(splits[[i]]), splits = resamples)
+
+  expect_identical(unlist(lengths), c(1250000L, 1250000L))
+  expect_gt(length(sent), 0)
+  bodies <- vapply(sent, `[[`, character(1), "body")
+  sizes <- vapply(sent, `[[`, numeric(1), "size")
+  calls <- paste(sprintf("%.0f bytes: %s", sizes, substr(bodies, 1, 160)), collapse = "\n")
+  expect_false(any(grepl("future-gc|future-clearing-cluster-worker", bodies)), info = calls)
+  # A gc closure carries the future with both splits. Other worker calls carry
+  # no split; R-devel sends one of about 2.5 MB, so the bound is half a split.
+  expect_lt(max(sizes), length(serialize(resamples[[1]], NULL)) / 2,
+    label = paste0("largest worker call (bytes); calls sent:\n", calls))
+})
+
 # Mock parallelly::availableCores() as a host that allows `limit` cores and
 # honours `omit` the way parallelly does (never below one). Returns nothing;
 # the mock lasts until the calling test ends.
@@ -196,6 +236,13 @@ test_that("inner_task_count sizes pools to the larger of tuning and refit work",
   ensemble_grid <- parallel_util_grid(c(cubist = 4, glmnet = 6))
   ensemble_grid$Recipe <- NULL
   expect_identical(inner_task_count(ensemble_grid, parallel_util_splits(validation = 2)), 12L)
+
+  # global models tune one task per validation split, whatever the grid size
+  splits <- parallel_util_splits(validation = 8, back_test = 3)
+  expect_identical(inner_task_count(parallel_util_grid(c(xgboost = 10)), splits,
+    parallel_over = tune_parallel_over("All-Data")), 13L)
+  expect_identical(inner_task_count(parallel_util_grid(c(xgboost = 10)), splits,
+    parallel_over = tune_parallel_over("A")), 80L)
 })
 
 # Skip attaching finnts' worker packages on new pools for tests that only
