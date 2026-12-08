@@ -83,7 +83,7 @@ Custom `update_forecast()` requires explicit `allow_iterate_forecast = FALSE` an
 
 1. `R/agent_info.R` creates Agent configuration and canonicalizes input identity through `set_agent_info()`.
 2. `R/agent_iterate_forecast.R` defines forecast iteration, reasoning inputs, run comparison, graph construction, and finalization.
-   `R/agent_model_reuse.R` lets a local iteration copy models an earlier iteration of the same version trained on identical inputs; `train_models()` applies it (see the runtime rule's Iteration Model Reuse).
+   `R/agent_model_reuse.R` lets a local or global iteration copy models an earlier iteration of the same version and scope trained on identical inputs; `train_models()` applies it (see the runtime rule's Iteration Model Reuse).
 3. `R/agent_run.R` executes graph nodes and classifies retryable reasoning failures versus hard operational failures.
 4. `R/agent_update_forecast.R` replays previous settings and handles compatibility with older runs.
 5. `R/agent_eda.R`, `R/agent_summarize_models.R`, and `R/agent_ask.R` own their respective LLM-facing workflows.

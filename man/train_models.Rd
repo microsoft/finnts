@@ -102,11 +102,13 @@ forecasts; \code{\link[=final_models]{final_models()}} applies normal reconcilia
 Missing or changed topology, inputs, approval or candidate artifacts cannot
 be treated as successful saved results.
 
-Within \code{\link[=iterate_forecast]{iterate_forecast()}}, a series' later iterations copy each model an
-earlier iteration of the same Agent version trained on identical inputs,
-its saved forecasts and fit, instead of training it again. Copies are
-written in the usual order and format, so selection and later steps see
-the same outputs a full rerun writes. Direct calls never reuse models.
+Within \code{\link[=iterate_forecast]{iterate_forecast()}}, later iterations of a series copy each model
+an earlier iteration of the same Agent version trained on identical
+inputs, its saved forecasts and fit, instead of training it again; later
+global iterations do the same for the built-in global models (xgboost,
+chronos2, timegpt). Copies are written in the usual order and format, so
+selection and later steps see the same outputs a full rerun writes.
+Direct calls never reuse models.
 
 Training is complete once its log records the training inputs, which are
 written last. A rerun after an interruption trains the global model again

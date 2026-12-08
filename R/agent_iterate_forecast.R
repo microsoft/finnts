@@ -2924,11 +2924,12 @@ reject_saved_default_forecasts <- function(run_info, run_log, combos, global) {
 #'   `single_series_project` (its project holds one series, so forecast reads
 #'   skip the condensed-file listing), and a global run carries the forecast its
 #'   output check read as `checked_forecast`, for `use_checked_forecast()`.
-#'   A local iteration also passes `model_reuse` (from
-#'   [plan_agent_model_reuse()]) to [train_models()], which copies models an
-#'   earlier iteration of the same version trained on identical inputs instead
-#'   of training them again. It is cleared before finalization, so Spark tasks
-#'   never serialize it, and is not returned.
+#'   An iteration also passes `model_reuse` (from [plan_agent_model_reuse()])
+#'   to [train_models()], which copies models an earlier iteration of the same
+#'   version and scope trained on identical inputs instead of training them
+#'   again: a local iteration its series' models, a global one its built-in
+#'   global models. It is cleared before finalization, so Spark tasks never
+#'   serialize it, and is not returned.
 #'
 #' @param agent_info A list containing agent information including project info and run ID.
 #' @param inputs A list of inputs for the forecasting run.
@@ -3076,9 +3077,9 @@ submit_fcst_run <- function(agent_info,
     # in memory only: this project holds one series, so it has no condensed
     # forecasts and get_forecast_data() skips listing for them
     run_info$single_series_project <- TRUE
-    # in memory only: earlier iterations that may supply unchanged models
-    run_info$model_reuse <- plan_agent_model_reuse(agent_info, combo, run_history, run_name)
   }
+  # in memory only: earlier iterations that may supply unchanged models
+  run_info$model_reuse <- plan_agent_model_reuse(agent_info, combo, run_history, run_name)
   run_info$allow_quality_rejection <- isTRUE(agent_info$allow_quality_rejection) || isTRUE(agent_info$default_reforecast)
   if (isTRUE(agent_info$default_reforecast)) {
     default_log <- read_selection_file(run_info, "logs")

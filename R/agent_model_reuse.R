@@ -4,9 +4,12 @@
 # requested model. When an earlier iteration of the same Agent version trained
 # a (model, recipe) with exactly the same effective inputs, the new iteration
 # copies that model's saved forecasts and fit into its own run instead of
-# training it again. Results equal a full rerun because each model is seeded
-# and tuned independently of the others (see .claude/rules/agent-runtime.md,
-# "Iteration Model Reuse", and tests/testthat/test-agent-model-reuse.R).
+# training it again. Local iterations copy per-series models; global
+# iterations copy the built-in global models (xgboost, chronos2, timegpt)
+# trained on every series at once. Results equal a full rerun because each
+# model is seeded and tuned independently of the others (see
+# .claude/rules/agent-runtime.md, "Iteration Model Reuse", and
+# tests/testthat/test-agent-model-reuse*.R).
 
 #' Dependency class of a built-in model for iteration reuse
 #'
@@ -166,17 +169,20 @@ agent_reuse_key <- function(log_row, model, recipe, custom = FALSE) {
 #'
 #' A source must be a recorded iterate iteration (not a forecast update child,
 #' see [is_agent_iterate_run()]) of the same Agent run ID and version and the
-#' same series, whose training finished. Partial and rejected selections are
+#' same scope (the same series for local iterations, the global search for
+#' global ones), whose training finished. Partial and rejected selections are
 #' valid sources: completeness is checked per model. No reuse when it is
-#' disabled, for global runs, for default re-forecasts, or for weekly projects
-#' whose forecasts are converted to daily (those files are overwritten with
-#' daily values that can't be converted back exactly). Custom Agent runs reuse
-#' built-in and custom models; their pinned contract is part of each custom
-#' model's key (see [agent_reuse_key()]).
+#' disabled, for default re-forecasts, or for weekly projects whose forecasts
+#' are converted to daily (those files are overwritten with daily values that
+#' can't be converted back exactly). Custom Agent runs reuse built-in and
+#' custom models locally; their pinned contract is part of each custom model's
+#' key (see [agent_reuse_key()]). Global iterations reuse built-in global
+#' models only; custom global models always train again.
 #'
 #' @param agent_info Agent info. `model_reuse` is the kill switch read once by
 #'   [iterate_forecast()] from `getOption("finnts.agent_model_reuse", TRUE)`.
-#' @param combo Hashed series for local iterations; `NULL` for global ones.
+#' @param combo Hashed series for local iterations; `NULL` for global ones,
+#'   whose run names use `hash_data("all")` in its place.
 #' @param run_history Formatted run history from [load_run_results()] (its
 #'   `run_logs` attribute holds the full child logs), or `"No Previous Runs"`.
 #' @param run_name The new iteration's run name, never its own source.
@@ -187,10 +193,10 @@ agent_reuse_key <- function(log_row, model, recipe, custom = FALSE) {
 plan_agent_model_reuse <- function(agent_info, combo, run_history, run_name) {
   project <- agent_info$project_info
   weekly_daily <- identical(project$date_type, "week") && isTRUE(project$weekly_to_daily)
-  if (!isTRUE(agent_info$model_reuse) || is.null(combo) || weekly_daily ||
-    isTRUE(agent_info$default_reforecast)) {
+  if (!isTRUE(agent_info$model_reuse) || weekly_daily || isTRUE(agent_info$default_reforecast)) {
     return(NULL)
   }
+  scope <- if (is.null(combo)) hash_data("all") else combo
   logs <- attr(run_history, "run_logs")
   if (!is.data.frame(logs) || !nrow(logs)) {
     return(NULL)
@@ -206,7 +212,7 @@ plan_agent_model_reuse <- function(agent_info, combo, run_history, run_name) {
   } else {
     rep(FALSE, nrow(logs))
   }
-  keep <- startsWith(name, paste0("agent_", agent_info$run_id, "_", combo, "_")) &
+  keep <- startsWith(name, paste0("agent_", agent_info$run_id, "_", scope, "_")) &
     is_agent_iterate_run(name) & name != run_name &
     !is.na(version) & version == as.numeric(agent_info$agent_version) &
     stats::complete.cases(as.data.frame(logs)[trained]) & !weekly_source
@@ -223,10 +229,13 @@ plan_agent_model_reuse <- function(agent_info, combo, run_history, run_name) {
 #' @param log_row The new run's log as [train_models()] read it, with the
 #'   training arguments it was called with overlaid (that log gets them only
 #'   after training finishes).
-#' @param workflows The run's local model workflows (`Model_Name`,
-#'   `Model_Recipe`), one row each.
+#' @param workflows The run's model workflows to match (`Model_Name`,
+#'   `Model_Recipe`), one row each: local workflows for a local iteration,
+#'   built-in global workflows for a global one.
 #' @param custom_models Custom model aliases of the run's pool; their keys
 #'   use the custom rule of [agent_reuse_key()].
+#' @param model_type `"local"` or `"global"`: the type in the `Model_ID` the
+#'   source saved each model under.
 #'
 #' @return Tibble with one row per reusable workflow and matching source:
 #'   `Model_Name`, `Model_Recipe`, `Model_ID` (the built-in ID; the caller
@@ -234,7 +243,8 @@ plan_agent_model_reuse <- function(agent_info, combo, run_history, run_name) {
 #'   (source run name) and `Rank` (1 for the newest source). Zero rows when
 #'   nothing matches. No I/O.
 #' @noRd
-match_agent_model_reuse <- function(reuse, log_row, workflows, custom_models = character()) {
+match_agent_model_reuse <- function(reuse, log_row, workflows, custom_models = character(),
+                                    model_type = "local") {
   none <- tibble::tibble(Model_Name = character(), Model_Recipe = character(), Model_ID = character(),
     Source = character(), Rank = integer())
   if (is.null(reuse) || !nrow(workflows)) {
@@ -257,34 +267,40 @@ match_agent_model_reuse <- function(reuse, log_row, workflows, custom_models = c
     if (!any(matched)) {
       return(NULL)
     }
-    tibble::tibble(Model_Name = model, Model_Recipe = recipe, Model_ID = paste(model, "local", recipe, sep = "--"),
+    tibble::tibble(Model_Name = model, Model_Recipe = recipe, Model_ID = paste(model, model_type, recipe, sep = "--"),
       Source = as.character(sources$run_name[matched]), Rank = which(matched))
   })
   dplyr::bind_rows(none, rows)
 }
 
-#' Expected forecast keys of one series' training splits
+#' Expected forecast keys of a training task's splits
 #'
 #' Fresh training predicts every assessment row of each split that
 #' [create_splits()] builds from the run's split table (back tests, the
 #' future forecast and validation folds), so these are the keys a complete
-#' model has.
+#' model has. A global task's data holds every series, so its keys also name
+#' the series.
 #'
-#' @param prep_data One series' prepared recipe data, as trained.
+#' @param prep_data The task's prepared recipe data, as trained: one series
+#'   for a local task, every series for the global one.
 #' @param splits The run's train/test split table.
+#' @param by_combo Whether to key rows by series too (global tasks).
 #'
-#' @return Tibble of unique `Train_Test_ID`, `Date` and the split's `Run_Type`.
-#'   No I/O.
+#' @return Tibble of unique `Train_Test_ID`, `Date`, the split's `Run_Type`
+#'   and, with `by_combo`, `Combo` as text. No I/O.
 #' @noRd
-agent_reuse_expected_keys <- function(prep_data, splits) {
+agent_reuse_expected_keys <- function(prep_data, splits, by_combo = FALSE) {
   resamples <- create_splits(prep_data, splits)
   keys <- lapply(seq_along(resamples$splits), function(index) {
     id <- as.numeric(resamples$id[[index]])
-    tibble::tibble(
+    assessment <- rsample::assessment(resamples$splits[[index]])
+    keys <- tibble::tibble(
       Train_Test_ID = id,
-      Date = as.Date(rsample::assessment(resamples$splits[[index]])$Date),
+      Date = as.Date(assessment$Date),
       Run_Type = as.character(splits$Run_Type[match(id, as.numeric(splits$Train_Test_ID))])
     )
+    if (by_combo) keys$Combo <- as.character(assessment$Combo)
+    keys
   })
   dplyr::distinct(dplyr::bind_rows(keys))
 }
@@ -295,51 +311,72 @@ agent_reuse_expected_keys <- function(prep_data, splits) {
 #' foundation-model API failure). Copying such a model would keep a failure a
 #' retrain might fix, so it is reused only when complete.
 #'
-#' @param rows One model's saved forecast rows for one series.
-#' @param expected Keys from [agent_reuse_expected_keys()].
+#' @param rows One model's saved forecast rows: one series' for a local task,
+#'   every series' for the global one.
+#' @param expected Keys from [agent_reuse_expected_keys()]; when they include
+#'   `Combo`, rows are matched by series too.
 #'
-#' @return `TRUE` when the rows hold exactly the expected (`Train_Test_ID`,
-#'   `Date`) keys, each once, and every back-test and future forecast, which
-#'   selection scores, is finite. No I/O.
+#' @return `TRUE` when the rows hold exactly the expected keys (`Train_Test_ID`,
+#'   `Date` and, when expected, `Combo`), each once, and every back-test and
+#'   future forecast, which selection scores, is finite. No I/O.
 #' @noRd
 agent_reuse_complete <- function(rows, expected) {
-  keys <- paste(as.numeric(rows$Train_Test_ID), as.Date(rows$Date))
+  by_combo <- "Combo" %in% names(expected)
+  if (by_combo && !"Combo" %in% names(rows)) {
+    return(FALSE)
+  }
+  key <- function(table) {
+    parts <- paste(as.numeric(table$Train_Test_ID), as.Date(table$Date))
+    if (by_combo) paste(parts, as.character(table$Combo)) else parts
+  }
+  keys <- key(rows)
   scored <- expected$Train_Test_ID[expected$Run_Type %in% c("Back_Test", "Future_Forecast")]
   nrow(rows) == nrow(expected) && !anyDuplicated(keys) &&
-    setequal(keys, paste(expected$Train_Test_ID, expected$Date)) &&
+    setequal(keys, key(expected)) &&
     all(is.finite(rows$Forecast[as.numeric(rows$Train_Test_ID) %in% scored]))
 }
 
-#' Read one series' reusable models from an earlier iteration
+#' Read reusable models from an earlier iteration
 #'
-#' Reads the source iteration's forecast and fitted-model files for the
-#' series once, by exact path. The source's forecasts were rewritten by
+#' Reads the source iteration's forecast and fitted-model files once, by
+#' exact path. A local task reads its series' `-single_models` files; the
+#' global task reads the source's `All-Data` fits and every series'
+#' `-global_models` forecasts. The source's forecasts were rewritten by
 #' [final_models()]; [unfinalized_forecast_rows()] removes the selection and
 #' interval columns it added. Rows keep the source's values; the caller
 #' converts their column types to match freshly trained rows.
 #'
-#' A recorded source has its files, so a missing file only means nothing is
-#' reused from it. Storage, authentication and parsing errors propagate. On
-#' mounted Spark storage, reads wait for files another node wrote recently.
+#' A recorded source has its files, so a missing file only means nothing (or,
+#' for a missing series' global file, no incomplete model) is reused from it.
+#' Storage, authentication and parsing errors propagate. On mounted Spark
+#' storage, reads wait for files another node wrote recently.
 #'
 #' @param run_info The new run's run info; the source differs only in run name.
 #' @param source Source run name.
-#' @param combo_hash Hashed series identity used in artifact names.
+#' @param combo_hash Hashed series identity used in artifact names, or
+#'   `"All-Data"` for the global task.
 #' @param models Reusable workflows from [match_agent_model_reuse()] for this
 #'   source; `Model_ID` is the ID the source saved the model under.
 #' @param expected Keys from [agent_reuse_expected_keys()], by recipe.
 #' @param date_type Run date type.
+#' @param series For the global task, the run's series (`Combo` values);
+#'   `NULL` for a local task.
 #'
-#' @return Named list (by workflow, `<Model_Name>--local--<recipe>`) of lists
-#'   with `rows` (forecast rows without `Horizon`) and `fit` (the fitted
-#'   workflow) for each complete model.
+#' @return Named list (by workflow, `<Model_Name>--<local|global>--<recipe>`)
+#'   of lists with `rows` (forecast rows without `Horizon`) and `fit` (the
+#'   fitted workflow) for each complete model.
 #' @noRd
-read_agent_reuse_source <- function(run_info, source, combo_hash, models, expected, date_type) {
+read_agent_reuse_source <- function(run_info, source, combo_hash, models, expected, date_type, series = NULL) {
   source_info <- run_info
   source_info$run_name <- source
-  forecast_path <- local_artifact_path(source_info, "forecasts", "-single_models", combo_hash)
-  fit_path <- local_artifact_path(source_info, "models", "-single_models", combo_hash,
-    extension = run_info$object_output)
+  global <- !is.null(series)
+  forecast_path <- if (global) {
+    local_artifact_path(source_info, "forecasts", "-global_models", vapply(series, hash_data, character(1)))
+  } else {
+    local_artifact_path(source_info, "forecasts", "-single_models", combo_hash)
+  }
+  fit_path <- local_artifact_path(source_info, "models", "-single_models",
+    if (global) hash_data("All-Data") else combo_hash, extension = run_info$object_output)
   read_both <- function() {
     list(
       forecasts = read_exact_artifact(source_info, forecast_path, allow_missing = TRUE,
@@ -348,7 +385,8 @@ read_agent_reuse_source <- function(run_info, source, combo_hash, models, expect
     )
   }
   saved <- read_settled(read_both, function(value) {
-    is.data.frame(value$forecasts) && nrow(value$forecasts) > 0 && is.data.frame(value$fits) && nrow(value$fits) > 0
+    is.data.frame(value$forecasts) && nrow(value$forecasts) > 0 && is.data.frame(value$fits) &&
+      nrow(value$fits) > 0 && (!global || all(series %in% as.character(value$forecasts$Combo)))
   }, run_info$path, "reused model outputs")
   if (!is.data.frame(saved$forecasts) || !nrow(saved$forecasts) ||
     !is.data.frame(saved$fits) || !nrow(saved$fits)) {
@@ -356,9 +394,10 @@ read_agent_reuse_source <- function(run_info, source, combo_hash, models, expect
     return(list())
   }
   forecasts <- unfinalized_forecast_rows(saved$forecasts, date_type)
+  model_type <- if (global) "global" else "local"
   result <- list()
   for (index in seq_len(nrow(models))) {
-    workflow_id <- paste(models$Model_Name[[index]], "local", models$Model_Recipe[[index]], sep = "--")
+    workflow_id <- paste(models$Model_Name[[index]], model_type, models$Model_Recipe[[index]], sep = "--")
     model_id <- models$Model_ID[[index]]
     rows <- forecasts[forecasts$Model_ID == model_id, , drop = FALSE]
     fit <- saved$fits$Model_Fit[saved$fits$Model_ID == model_id]
@@ -370,18 +409,21 @@ read_agent_reuse_source <- function(run_info, source, combo_hash, models, expect
   result
 }
 
-#' Read every reusable model for one series of a new Agent iteration
+#' Read every reusable model for one training task of a new Agent iteration
 #'
-#' Called inside [train_models()]'s series task. Sources are read newest
-#' first, each once, and only for models not yet found complete in a newer
-#' one, so a source whose copy is missing or incomplete falls back to an
-#' older identical one. A model is reused only when its saved forecasts are
-#' complete for the new run's own splits.
+#' Called inside [train_models()]'s task for one series (local iterations)
+#' or for `All-Data` (global iterations). Sources are read newest first,
+#' each once, and only for models not yet found complete in a newer one, so a
+#' source whose copy is missing or incomplete falls back to an older
+#' identical one. A model is reused only when its saved forecasts are
+#' complete for the new run's own splits and, for global models, every
+#' series.
 #'
 #' @param run_info The new run's run info.
-#' @param combo_hash Hashed series identity used in artifact names.
+#' @param combo_hash Hashed series identity used in artifact names, or
+#'   `"All-Data"` for the global task.
 #' @param matches Matches from [match_agent_model_reuse()].
-#' @param model_recipe_tbl The series' prepared recipe data (`Recipe`, `Data`).
+#' @param model_recipe_tbl The task's prepared recipe data (`Recipe`, `Data`).
 #' @param splits The run's train/test split table.
 #' @param date_type Run date type.
 #'
@@ -389,20 +431,23 @@ read_agent_reuse_source <- function(run_info, source, combo_hash, models, expect
 #'   empty when nothing is reusable.
 #' @noRd
 read_agent_reuse_models <- function(run_info, combo_hash, matches, model_recipe_tbl, splits, date_type) {
+  global <- identical(combo_hash, "All-Data")
   recipes <- unique(matches$Model_Recipe)
-  expected <- stats::setNames(lapply(recipes, function(recipe) {
-    data <- model_recipe_tbl %>%
+  data <- stats::setNames(lapply(recipes, function(recipe) {
+    model_recipe_tbl %>%
       dplyr::filter(Recipe == recipe) %>%
       dplyr::select(Data) %>%
       tidyr::unnest(Data)
-    agent_reuse_expected_keys(data, splits)
   }), recipes)
-  ids <- paste(matches$Model_Name, "local", matches$Model_Recipe, sep = "--")
+  expected <- lapply(data, agent_reuse_expected_keys, splits = splits, by_combo = global)
+  series <- if (global) unique(as.character(unlist(lapply(data, function(recipe) recipe$Combo)))) else NULL
+  ids <- paste(matches$Model_Name, if (global) "global" else "local", matches$Model_Recipe, sep = "--")
   reused <- list()
   for (source in unique(matches$Source[order(matches$Rank)])) {
     pending <- matches[matches$Source == source & !ids %in% names(reused), , drop = FALSE]
     if (nrow(pending)) {
-      reused <- c(reused, read_agent_reuse_source(run_info, source, combo_hash, pending, expected, date_type))
+      reused <- c(reused, read_agent_reuse_source(run_info, source, combo_hash, pending, expected, date_type,
+        series = series))
     }
   }
   reused
@@ -410,14 +455,17 @@ read_agent_reuse_models <- function(run_info, combo_hash, matches, model_recipe_
 
 #' Convert reused forecast rows to the types and order fresh training makes
 #'
-#' Fresh rows come from the series' prepared data (whose `Combo` CSV type
+#' Fresh rows come from the task's prepared data (whose `Combo` CSV type
 #' guessing may read as a number) and the model's prediction path, whose
 #' column order differs when multivariate forecasts are undifferenced.
-#' Reused rows are read back from a saved file, so they are converted before
-#' binding with freshly trained rows.
+#' Reused rows are read back from saved files, so they are converted before
+#' binding with freshly trained rows. Fresh training lists each split's rows
+#' in prepared-data order, so a series' rows of a split stay in date order;
+#' reused rows are put in split, series and date order, which a global task's
+#' per-series files (read one series at a time) don't keep on their own.
 #'
 #' @param rows Reused forecast rows without `Horizon`.
-#' @param prep_data The series' prepared data used for fresh training.
+#' @param prep_data The task's prepared data used for fresh training.
 #' @param undifferenced Whether fresh training would undifference this
 #'   model's forecasts (stationary multivariate, non-foundation models).
 #'   Custom models train on `C1`, which is never undifferenced, so they use
@@ -439,5 +487,7 @@ agent_reuse_forecast_tbl <- function(rows, prep_data, undifferenced) {
   rows$Train_Test_ID <- as.numeric(rows$Train_Test_ID)
   rows$Forecast <- as.numeric(rows$Forecast)
   rows$Target <- as.numeric(rows$Target)
+  series_order <- match(as.character(rows$Combo), unique(as.character(prep_data$Combo)))
+  rows <- rows[order(rows$Train_Test_ID, series_order, rows$Date), , drop = FALSE]
   rows[, columns]
 }

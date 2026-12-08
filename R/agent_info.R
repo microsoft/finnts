@@ -460,7 +460,7 @@ set_agent_info_impl <- function(project_info,
     return(attach_agent_custom_contract(output_list, custom_contract))
   } else {
     # create unique id for agent run
-    created_time <- new_agent_run_time(raw_agent_runs_tbl)
+    created_time <- new_agent_run_time(raw_agent_runs_tbl, project_info)
 
     agent_run_id <- hash_data(created_time)
 
@@ -813,26 +813,59 @@ load_agent_runs <- function(project_info) {
   return(agent_runs_tbl)
 }
 
+#' Whether a run ID already has a saved Agent run log
+#'
+#' Checks the one deterministic run-log path that setup would write for
+#' `run_id` (`<path>/logs/<project hash>-<run ID hash>-agent_run.csv`; run logs
+#' are always CSV), without listing the logs folder or parsing the file.
+#'
+#' @param project_info Project storage settings from [set_project_info()].
+#' @param run_id Candidate Agent run ID.
+#'
+#' @return `TRUE` when the run log exists, otherwise `FALSE`. Blob and
+#'   SharePoint/OneDrive logs are probed by an exact download to a temporary
+#'   file; storage, authentication and other provider errors propagate.
+#' @noRd
+agent_run_log_exists <- function(project_info, run_id) {
+  info <- project_info
+  info$run_name <- run_id
+  path <- local_artifact_path(info, "logs", "-agent_run", extension = "csv")
+  if (is.null(info$storage_object)) {
+    return(length(local_artifact_files(path, allow_missing = TRUE)) > 0)
+  }
+  destination <- fs::path(tempfile("finnts-run-log-"), fs::path_file(path))
+  fs::dir_create(fs::path_dir(destination))
+  isTRUE(download_exact_artifact(info$storage_object, path, destination, allow_missing = TRUE))
+}
+
 #' Creation time for a new Agent version whose run ID is unused
 #'
 #' A run ID is the hash of its whole-second creation time, so a second new
 #' version created within the same second would get an existing version's ID
 #' and overwrite its input snapshot and run log. This waits for the clock to
-#' reach a time whose ID no saved version uses.
+#' reach a time whose ID no saved version uses. The loaded ledger can miss a
+#' saved version (an empty ledger read, or a version saved after it was
+#' loaded), so with `project_info` a candidate is also refused when its own
+#' run log already exists. Two setups checking within the same instant can
+#' still both see a free ID.
 #'
 #' @param agent_runs_tbl Saved Agent run logs from [load_agent_runs()], or an
 #'   empty table.
+#' @param project_info Project storage settings used to check each candidate's
+#'   run log with [agent_run_log_exists()], or `NULL` to check the ledger only.
 #' @param max_attempts Number of creation times to try.
 #'
 #' @return A creation time from [get_timestamp()] whose hash is not a saved
-#'   `run_id`. Errors when no unused time is found after `max_attempts`
-#'   (the clock did not advance), rather than reusing a saved ID.
+#'   `run_id` and has no run log. Errors when no unused time is found after
+#'   `max_attempts` (the clock did not advance), rather than reusing a saved
+#'   ID. Storage errors from the run-log check propagate.
 #' @noRd
-new_agent_run_time <- function(agent_runs_tbl, max_attempts = 5L) {
+new_agent_run_time <- function(agent_runs_tbl, project_info = NULL, max_attempts = 5L) {
   used <- if ("run_id" %in% names(agent_runs_tbl)) as.character(agent_runs_tbl$run_id) else character()
   for (attempt in seq_len(max_attempts)) {
     created_time <- get_timestamp()
-    if (!hash_data(created_time) %in% used) {
+    run_id <- hash_data(created_time)
+    if (!run_id %in% used && (is.null(project_info) || !agent_run_log_exists(project_info, run_id))) {
       return(created_time)
     }
     Sys.sleep(min(1, max(0, as.numeric(created_time) + 1 - as.numeric(Sys.time()))))

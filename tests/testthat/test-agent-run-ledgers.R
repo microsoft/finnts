@@ -56,6 +56,74 @@ test_that("a new Agent version never reuses a saved run ID from the same second"
   expect_error(new_agent_run_time(saved, max_attempts = 2), "matches an existing run ID")
 })
 
+test_that("a run ID whose run log exists is never reused, even when the ledger reads empty", {
+  # Blob/M365 ledger reads can come back empty, and a version can be saved
+  # after the ledger was loaded; its own run log still marks the ID as used
+  stamp <- as.POSIXct("2031-03-01", tz = "UTC")
+  times <- list(stamp, stamp + 1, stamp + 2)
+  calls <- 0
+  testthat::local_mocked_bindings(get_timestamp = function() {
+    calls <<- calls + 1
+    times[[min(calls, length(times))]]
+  })
+  info <- ledger_project()
+  write_ledger_row(info, data.frame(agent_version = 1, run_id = hash_data(stamp),
+    project_name = info$project_name, forecast_approach = "bottoms_up"))
+
+  expect_true(agent_run_log_exists(info, hash_data(stamp)))
+  expect_false(agent_run_log_exists(info, hash_data(times[[2]])))
+  expect_identical(new_agent_run_time(tibble::tibble(), info), times[[2]])
+  calls <- 0
+  expect_identical(new_agent_run_time(tibble::tibble()), stamp)
+  calls <- 0
+  testthat::local_mocked_bindings(agent_run_log_exists = function(project_info, run_id) TRUE)
+  expect_error(new_agent_run_time(tibble::tibble(), info, max_attempts = 2), "matches an existing run ID")
+})
+
+test_that("setup with an empty ledger read skips a run ID that already has a run log", {
+  path <- withr::local_tempdir()
+  stamp <- as.POSIXct("2031-04-01", tz = "UTC")
+  times <- list(stamp, stamp + 1, stamp + 2)
+  calls <- 0
+  testthat::local_mocked_bindings(get_timestamp = function() {
+    calls <<- calls + 1
+    times[[min(calls, length(times))]]
+  })
+  args <- ledger_setup_args(path)
+  write_ledger_row(args$project_info, data.frame(agent_version = 1, run_id = hash_data(stamp),
+    project_name = args$project_info$project_name, forecast_approach = "bottoms_up"))
+  log_file <- list.files(fs::path(path, "logs"), pattern = "agent_run", full.names = TRUE)
+  before <- tools::md5sum(log_file)
+  testthat::local_mocked_bindings(load_agent_runs = function(project_info) tibble::tibble())
+
+  agent <- do.call(set_agent_info, args)
+
+  expect_identical(agent$run_id, hash_data(times[[2]]))
+  expect_identical(tools::md5sum(log_file), before)
+})
+
+test_that("remote run-log checks probe the exact path setup writes", {
+  info <- list(project_name = "ledger_remote", path = "projects/remote", data_output = "csv",
+    object_output = "rds", storage_object = structure(list(), class = "blob_container"))
+  probed <- character()
+  testthat::local_mocked_bindings(
+    download_exact_artifact = function(storage_object, path, destination, allow_missing) {
+      probed <<- c(probed, path)
+      expect_true(allow_missing)
+      identical(path, "projects/remote/logs/known")
+    },
+    list_files = function(...) stop("Unexpected listing")
+  )
+  expect_false(agent_run_log_exists(info, "abc"))
+  expect_identical(probed, paste0("projects/remote/logs/", hash_data("ledger_remote"), "-",
+    hash_data("abc"), "-agent_run.csv"))
+
+  testthat::local_mocked_bindings(
+    download_exact_artifact = function(...) stop("authentication failed")
+  )
+  expect_error(agent_run_log_exists(info, "abc"), "authentication failed")
+})
+
 test_that("parquet projects find their CSV run logs", {
   info <- ledger_project("parquet")
   write_ledger_row(info, data.frame(agent_version = 1, run_id = "4282d17137126405",

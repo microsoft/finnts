@@ -71,7 +71,8 @@
 - Automatic MARS tuning skips exhaustive pruning, which can exceed 15 minutes per fit; MARS grids and forecasts change once.
   - Saved runs keep their chosen pruning when `update_forecast()` refits without retuning.
 - Later Agent iterations copy models already trained with identical inputs instead of retraining them; results match a full rerun.
-  - Global and daily-converted weekly runs always retrain; `options(finnts.agent_model_reuse = FALSE)` turns this off.
+  - Global iterations copy the built-in global models (xgboost, chronos2, timegpt); custom global models always retrain.
+  - Daily-converted weekly runs always retrain; `options(finnts.agent_model_reuse = FALSE)` turns reuse off.
   - Custom models are copied too, until `clean_missing_values` changes their raw C1 data.
 
 ## Bug Fixes
@@ -228,6 +229,8 @@
 - Rerunning a trained run with a different `negative_forecast` now stops with the changed-input error instead of ignoring it.
 - Runs saved with `object_output = "qs2"` can now be read back; previously training failed loading its model workflows.
 - Two Agent versions created within the same second no longer share a run ID and overwrite each other.
+  - A new version also skips a run ID whose run log already exists, even when the saved versions can't be listed.
+- The custom-model Agent prompt now says `clean_missing_values` changes custom models' C1 inputs; it said no preprocessing did.
 - Resuming an Agent version after the project's calendar or weekly settings changed now stops with guidance.
 - `iterate_forecast()` no longer resumes an interrupted forecast update's global run as one of its iterations.
 - Spark finalization of hierarchical weekly Agent runs no longer copies the input data into every task.

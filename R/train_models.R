@@ -34,11 +34,13 @@
 #'   Missing or changed topology, inputs, approval or candidate artifacts cannot
 #'   be treated as successful saved results.
 #'
-#'   Within [iterate_forecast()], a series' later iterations copy each model an
-#'   earlier iteration of the same Agent version trained on identical inputs,
-#'   its saved forecasts and fit, instead of training it again. Copies are
-#'   written in the usual order and format, so selection and later steps see
-#'   the same outputs a full rerun writes. Direct calls never reuse models.
+#'   Within [iterate_forecast()], later iterations of a series copy each model
+#'   an earlier iteration of the same Agent version trained on identical
+#'   inputs, its saved forecasts and fit, instead of training it again; later
+#'   global iterations do the same for the built-in global models (xgboost,
+#'   chronos2, timegpt). Copies are written in the usual order and format, so
+#'   selection and later steps see the same outputs a full rerun writes.
+#'   Direct calls never reuse models.
 #'
 #'   Training is complete once its log records the training inputs, which are
 #'   written last. A rerun after an interruption trains the global model again
@@ -414,25 +416,38 @@ train_models <- function(run_info,
   current_combo_list_final <- combo_diff %>%
     stringr::str_replace(hash_data("All-Data"), "All-Data")
 
-  # An Agent iteration's series can copy models an earlier iteration trained
-  # on identical inputs (see R/agent_model_reuse.R). The run log gains the
-  # training arguments only after training, so they are overlaid here.
+  # An Agent iteration can copy models an earlier iteration trained on
+  # identical inputs (see R/agent_model_reuse.R): a local iteration its
+  # series' models, a global one its built-in global models. The run log
+  # gains the training arguments only after training, so they are overlaid.
   reuse_matches <- NULL
-  if (!is.null(run_info$model_reuse) && "combo" %in% names(run_info)) {
+  reuse_scope <- if ("combo" %in% names(run_info)) {
+    "local"
+  } else if (run_global_models && "All-Data" %in% current_combo_list_final) {
+    "global"
+  }
+  if (!is.null(run_info$model_reuse) && !is.null(reuse_scope)) {
     current_log <- log_df
     current_log$seed <- seed
     current_log$feature_selection <- feature_selection
     current_log$negative_forecast <- negative_forecast
     reuse_workflows <- model_workflow_tbl
     if ("Model_Type" %in% names(reuse_workflows)) {
-      reuse_workflows <- reuse_workflows[is.na(reuse_workflows$Model_Type) | reuse_workflows$Model_Type == "local", ]
+      reuse_workflows <- reuse_workflows[is.na(reuse_workflows$Model_Type) |
+        reuse_workflows$Model_Type == reuse_scope, ]
     }
-    custom_aliases <- as.character(names(custom_run$pool$custom))
+    if (identical(reuse_scope, "global")) {
+      # custom global models always train again; only built-ins are matched
+      reuse_workflows <- reuse_workflows[reuse_workflows$Model_Name %in% list_global_models() &
+        reuse_workflows$Model_Recipe %in% global_model_recipes, ]
+    }
+    custom_aliases <- if (identical(reuse_scope, "local")) as.character(names(custom_run$pool$custom)) else character()
     reuse_matches <- match_agent_model_reuse(run_info$model_reuse, current_log,
-      dplyr::distinct(reuse_workflows[c("Model_Name", "Model_Recipe")]), custom_aliases)
+      dplyr::distinct(reuse_workflows[c("Model_Name", "Model_Recipe")]), custom_aliases,
+      model_type = reuse_scope)
     # custom models are saved under their full versioned Model_ID
     reuse_matches$Model_ID <- custom_run_model_ids(
-      dplyr::mutate(reuse_matches, Model_Type = "local", Recipe_ID = Model_Recipe), custom_run
+      dplyr::mutate(reuse_matches, Model_Type = reuse_scope, Recipe_ID = Model_Recipe), custom_run
     )$Model_ID
   }
 
@@ -503,13 +518,14 @@ train_models <- function(run_info,
 
       # copy complete models an earlier Agent iteration trained identically;
       # the rest train below in their usual order
-      reused_models <- if (!is.null(reuse_matches) && nrow(reuse_matches) && combo_hash != "All-Data") {
+      task_type <- if (identical(combo_hash, "All-Data")) "global" else "local"
+      reused_models <- if (!is.null(reuse_matches) && nrow(reuse_matches) && identical(task_type, reuse_scope)) {
         read_agent_reuse_models(run_info, combo_hash, reuse_matches, model_recipe_tbl,
           model_train_test_tbl, date_type)
       } else {
         list()
       }
-      workflow_ids <- paste(model_workflow_tbl$Model_Name, "local", model_workflow_tbl$Model_Recipe, sep = "--")
+      workflow_ids <- paste(model_workflow_tbl$Model_Name, task_type, model_workflow_tbl$Model_Recipe, sep = "--")
       trained_workflow_tbl <- model_workflow_tbl[!workflow_ids %in% names(reused_models), , drop = FALSE]
       if (length(reused_models)) {
         cli::cli_alert_info(paste0("Reusing ", length(reused_models), " of ", nrow(model_workflow_tbl),
@@ -663,15 +679,15 @@ train_models <- function(run_info,
 
         # a model copied from an earlier Agent iteration keeps its place in
         # the workflow order, so the combined output matches fresh training
-        reused <- reused_models[[paste(model, "local", data_prep_recipe, sep = "--")]]
+        reused <- reused_models[[paste(model, task_type, data_prep_recipe, sep = "--")]]
         if (!is.null(reused)) {
           reused_fcst <- agent_reuse_forecast_tbl(reused$rows, prep_data,
             data_prep_recipe != "C1" && stationary && model %in% multivariate_model_list &&
               !(model %in% foundation_model_list))
           return(tibble::tibble(
-            Combo_ID = unique(reused_fcst$Combo),
+            Combo_ID = if (identical(task_type, "global")) "All-Data" else unique(reused_fcst$Combo),
             Model_Name = model,
-            Model_Type = "local",
+            Model_Type = task_type,
             Recipe_ID = data_prep_recipe,
             Forecast_Tbl = list(reused_fcst),
             Model_Fit = list(reused$fit)

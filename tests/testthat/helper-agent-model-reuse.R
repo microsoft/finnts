@@ -44,6 +44,43 @@ reuse_iteration <- function(path, n, models, lag_periods = NULL, rolling_window_
   info
 }
 
+# Run name of global Agent iteration `n` of run "rid"; global runs put
+# hash_data("all") where local runs put the series hash.
+reuse_global_run_name <- function(n) {
+  paste0("agent_rid_", hash_data("all"), "_20260101T000000Z_", n)
+}
+
+# Several monthly series with different levels and slopes, so a global
+# model learns across them. Input: series ids. Returns id, Date and value.
+reuse_global_data <- function(ids = c("A", "B", "C")) {
+  dplyr::bind_rows(lapply(seq_along(ids), function(index) {
+    data <- reuse_series(ids[[index]], periods = 30)
+    data$value <- data$value * (1 + index / 4) + index * seq_len(nrow(data))
+    data
+  }))
+}
+
+# Prepare, train and finalize one global Agent-style iteration over several
+# series, as submit_fcst_run() does for the global search: global models
+# only, trained once on every series. `reuse` is the in-memory plan
+# train_models() gets; other arguments are the iteration's settings.
+# Returns the run info.
+reuse_global_iteration <- function(path, n, models = "xgboost", ids = c("A", "B", "C"), lag_periods = NULL,
+                                   seasonal_period = NULL, stationary = FALSE, reuse = NULL) {
+  info <- set_run_info(project_name = paste0("reuse_", hash_data("all")), run_name = reuse_global_run_name(n),
+    path = path, data_output = "csv", object_output = "rds", add_unique_id = FALSE)
+  prep_data(info, reuse_global_data(ids), combo_variables = "id", target_variable = "value", date_type = "month",
+    forecast_horizon = 3, recipes_to_run = "R1", lag_periods = lag_periods, multistep_horizon = FALSE,
+    stationary = stationary, clean_missing_values = FALSE, clean_outliers = FALSE)
+  prep_models(info, models_to_run = models, run_ensemble_models = FALSE, back_test_scenarios = 2,
+    back_test_spacing = 1, num_hyperparameters = 1, seasonal_period = seasonal_period)
+  info$model_reuse <- reuse
+  train_models(info, run_global_models = TRUE, run_local_models = FALSE, global_model_recipes = "R1", seed = 123)
+  info$model_reuse <- NULL
+  final_models(info, average_models = FALSE, max_model_average = 3)
+  info
+}
+
 # Agent info and recorded history whose run logs are the given iterations'.
 reuse_history <- function(infos, version = 1) {
   logs <- dplyr::bind_rows(lapply(infos, function(info) {
