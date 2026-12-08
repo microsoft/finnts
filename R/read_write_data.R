@@ -698,8 +698,12 @@ list_files <- function(storage_object,
 #'
 #' Concurrent calls to fs::dir_ls on ADLS-mounted paths (e.g. Synapse Spark)
 #' can trigger low-level C errors such as "Value of SET_STRING_ELT() must be a
-#' 'CHARSXP' not a 'NULL'". This wrapper retries with a small random back-off
-#' and coerces the result to a plain character vector, dropping any NA entries.
+#' 'CHARSXP' not a 'NULL'", and listing a shared folder of about 650k files
+#' aborted R with "recursive gc invocation". Run-scoped globs therefore list
+#' with base R (see `dir_ls_run_glob()`), which keeps only the matching names;
+#' other globs use fs::dir_ls. This wrapper retries with a small random
+#' back-off and coerces the result to a plain character vector, dropping any
+#' NA entries.
 #'
 #' @param path directory to list
 #' @param glob glob pattern passed to fs::dir_ls
@@ -711,7 +715,8 @@ safe_dir_ls <- function(path, glob, max_retries = 3L) {
   for (attempt in seq_len(max_retries)) {
     result <- tryCatch(
       {
-        res <- fs::dir_ls(path = path, glob = glob)
+        res <- dir_ls_run_glob(path, glob)
+        if (is.null(res)) res <- fs::dir_ls(path = path, glob = glob)
         # coerce to plain character and drop any NA entries
         res <- as.character(res)
         if (any(is.na(res))) {
@@ -743,6 +748,51 @@ safe_dir_ls <- function(path, glob, max_retries = 3L) {
 
   # should not reach here, but return empty character as safe fallback
   character(0)
+}
+
+#' List a folder for a run-scoped glob without loading every file name into R
+#'
+#' fs::dir_ls() reads every entry of the folder into R and then matches the
+#' glob (via `utils::glob2rx()`) against each full path. finnts' artifact
+#' folders are shared by every run written to the same location, so on large
+#' destinations that is hundreds of thousands of names for a handful of
+#' matches. base `list.files()` applies the same regular expression (same
+#' engine) to file names in C and returns only the matches.
+#'
+#' The two agree exactly when the glob starts with `*` followed by a literal
+#' of letters, digits, `.`, `_` or `-` (which `utils::glob2rx()` keeps
+#' literal), as finnts' run-scoped globs do (`*<project hash>-<run hash>...`),
+#' and that literal does not occur in the directory path: the match must then
+#' begin inside the file name, so matching the file name and matching the full
+#' path select the same files. Other
+#' globs, and directories that do not exist or cannot be read return `NULL` so
+#' the caller keeps using fs::dir_ls(), which raises an error for them: base
+#' `list.files()` silently returns nothing for a folder it cannot open. Read
+#' access is checked with one `file.access()` call rather than a second
+#' listing, so a transient open or read error on a readable mounted folder can
+#' still go unnoticed by `list.files()`. Hidden files
+#' are excluded and directories included, as in fs::dir_ls(). Paths are tidied
+#' with fs::path_tidy() and sorted in byte order, the order fs::dir_ls()
+#' returns on Linux.
+#'
+#' @param path Directory to list.
+#' @param glob Glob for fs::dir_ls().
+#'
+#' @return Character vector of matching paths, or `NULL` when the glob or
+#'   directory is not eligible.
+#' @noRd
+dir_ls_run_glob <- function(path, glob) {
+  if (length(path) != 1L || length(glob) != 1L || is.na(path) || is.na(glob)) return(NULL)
+  literal <- regmatches(glob, regexpr("^\\*[A-Za-z0-9._-]+", glob))
+  if (!length(literal)) return(NULL)
+  directory <- as.character(fs::path_expand(path))
+  if (grepl(substring(literal, 2L), directory, fixed = TRUE) || !dir.exists(directory) ||
+      file.access(directory, 4L) != 0L) {
+    return(NULL)
+  }
+  names <- list.files(directory, pattern = utils::glob2rx(glob), all.files = FALSE, no.. = TRUE)
+  names <- sort(names, method = "radix")
+  as.character(fs::path_tidy(fs::path(directory, names)))
 }
 
 #' Download file

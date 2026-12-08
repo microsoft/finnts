@@ -321,7 +321,7 @@ ensemble_models <- function(run_info,
           }
         }
 
-        model_workflow <- do.call(fn_to_invoke, inp_arg_list, quote = TRUE)
+        model_workflow <- build_model_workflow(fn_to_invoke, inp_arg_list)
 
         workflow_tbl <- tibble::tibble(
           Model_Name = model,

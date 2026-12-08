@@ -1162,6 +1162,26 @@ average_model_forecasts <- function(predictions_tbl,
   ), ]
 }
 
+#' Check that a reconciled Best-Model forecast is complete and well formed
+#'
+#' Requires one selected model per original bottom series, finite forecasts,
+#' valid dates, and exactly the back-test and future keys each series'
+#' prepared history and the train/test splits imply (daily keys when weekly
+#' forecasts were converted to days). Rows are grouped by series once
+#' (`forecast_rows_by_combo()`), and when every series has one model the
+#' histories are first read into `cache` in parallel on mounted Spark storage
+#' (`prefetch_series_histories()`); series are still checked in order, so an
+#' unreadable history raises the same error as before.
+#'
+#' @param forecasts Reconciled Best-Model forecast rows.
+#' @param run_info Run info.
+#' @param run_log One-row run log.
+#' @param splits Train/test split table.
+#' @param weekly_to_daily Whether weekly forecasts were converted to days.
+#' @param cache Selection cache shared with later steps, or `NULL`.
+#'
+#' @return `TRUE` when the forecast is complete, otherwise `FALSE`.
+#' @noRd
 complete_reconciled_forecast <- function(forecasts, run_info, run_log, splits,
                                          weekly_to_daily, cache) {
   required <- c("Combo", "Model_ID", "Best_Model", "Train_Test_ID", "Date", "Target", "Forecast")
@@ -1184,8 +1204,12 @@ complete_reconciled_forecast <- function(forecasts, run_info, run_log, splits,
   combos <- hierarchy$original_combos
   if (!setequal(as.character(forecasts$Combo), combos)) return(FALSE)
   stored_combos <- utils::tail(hierarchy$hts_combos, length(combos))
+  rows_by_combo <- forecast_rows_by_combo(forecasts, combos)
+  one_model <- vapply(rows_by_combo, function(rows) length(unique(forecasts$Model_ID[rows])) == 1L, logical(1))
+  # an invalid table returns FALSE at its first bad series, so don't read every history first
+  if (all(one_model)) prefetch_series_histories(run_info, stored_combos, run_log, cache)
   for (combo_index in seq_along(combos)) {
-    rows <- forecasts[forecasts$Combo == combos[combo_index], , drop = FALSE]
+    rows <- forecasts[rows_by_combo[[combos[combo_index]]], , drop = FALSE]
     if (length(unique(rows$Model_ID)) != 1L) return(FALSE)
     series <- read_series_history(run_info, stored_combos[combo_index], run_log, cache)
     series$train_test_split <- splits

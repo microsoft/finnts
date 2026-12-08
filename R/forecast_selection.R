@@ -69,7 +69,7 @@ read_series_history <- function(run_info, combo, run_log = NULL, cache = NULL) {
     stop("Read prepared history for exactly one series at a time.", call. = FALSE)
   }
   prefix <- paste0(hash_data(run_info$project_name), "-", hash_data(run_info$run_name))
-  cache_key <- paste(prefix, hash_data(combo), sep = "-")
+  cache_key <- series_history_cache_key(run_info, combo)
   if (!is.null(cache) && exists(cache_key, envir = cache, inherits = FALSE)) {
     return(get(cache_key, envir = cache, inherits = FALSE))
   }
@@ -120,6 +120,72 @@ read_series_history <- function(run_info, combo, run_log = NULL, cache = NULL) {
   result$seasonal_period <- run_log[["seasonal_period"]]
   if (!is.null(cache)) assign(cache_key, result, envir = cache)
   result
+}
+
+# Cache key of one series' prepared history in a selection cache: the run
+# prefix and the series hash, as written by read_series_history().
+series_history_cache_key <- function(run_info, combo) {
+  paste(hash_data(run_info$project_name), hash_data(run_info$run_name), hash_data(combo), sep = "-")
+}
+
+# Warm a selection cache with many series' prepared histories before a loop
+# that calls read_series_history() once per series. On mounted Spark storage
+# each read mostly waits on the mount (see series_io_workers()), so a pool of
+# R processes reads chunks of series and the results are cached under the same
+# keys read_series_history() uses; elsewhere, or for fewer than 100 series,
+# nothing happens and the loop reads in sequence as before. Each chunk shares
+# one worker-side cache, so run-wide metadata is read once per chunk. Best
+# effort: a series whose read fails is not cached, so the loop's own call
+# raises the same error at the same point it always did; a pool that cannot
+# start or loses a worker caches nothing, so the loop reads every series
+# itself. Series already cached never start a pool.
+#
+# run_info: run info; combos: stored series names; run_log: one-row run log;
+# cache: environment shared with the loop. Returns NULL invisibly; the only
+# side effect is assignments into `cache`.
+prefetch_series_histories <- function(run_info, combos, run_log, cache) {
+  if (is.null(cache) || !length(combos)) return(invisible(NULL))
+  combos <- unique(as.character(combos))
+  cached <- vapply(combos, function(combo) {
+    exists(series_history_cache_key(run_info, combo), envir = cache, inherits = FALSE)
+  }, logical(1))
+  combos <- combos[!cached]
+  if (!length(combos)) return(invisible(NULL))
+  cl <- tryCatch(series_io_pool(run_info, length(combos)), error = function(e) NULL)
+  if (is.null(cl)) return(invisible(NULL))
+  on.exit(series_io_close(cl), add = TRUE)
+  chunk_size <- ceiling(length(combos) / (4L * max(1L, length(cl))))
+  chunks <- unname(split(combos, ceiling(seq_along(combos) / chunk_size)))
+  items <- lapply(chunks, function(chunk) list(run_info = run_info, combos = chunk, run_log = run_log))
+  results <- tryCatch(series_io_apply(cl, items, read_series_history_chunk), error = function(e) list())
+  for (result in results) {
+    if (inherits(result, "error")) next
+    for (key in names(result)) assign(key, result[[key]], envir = cache)
+  }
+  invisible(NULL)
+}
+
+# Worker task for prefetch_series_histories(): reads one chunk of series with
+# a chunk-local cache and returns the successful results as a list named by
+# cache key. Failed series are left out rather than raised.
+read_series_history_chunk <- function(item) {
+  cache <- new.env(parent = emptyenv())
+  for (combo in item$combos) {
+    tryCatch(read_series_history(item$run_info, combo, item$run_log, cache), error = function(e) NULL)
+  }
+  keys <- vapply(item$combos, function(combo) series_history_cache_key(item$run_info, combo), character(1))
+  mget(keys[vapply(keys, exists, logical(1), envir = cache, inherits = FALSE)], envir = cache)
+}
+
+# Row indexes of `forecasts` for each of `combos`, in row order, as
+# `forecasts$Combo == combo` would select them. One pass replaces a full-table
+# scan per series. Returns NULL when Combo has missing values, whose `==`
+# comparison selects rows differently; callers then keep the per-series scan.
+forecast_rows_by_combo <- function(forecasts, combos) {
+  combo_values <- as.character(forecasts$Combo)
+  if (anyNA(combo_values)) return(NULL)
+  levels <- unique(as.character(combos))
+  stats::setNames(split(seq_len(nrow(forecasts)), factor(combo_values, levels = levels)), levels)
 }
 
 forecast_selection_keys <- function(context, run_type) {
@@ -946,6 +1012,8 @@ assess_agent_run <- function(run_info, run_log, combos, cache = new.env(parent =
 
 # Keep pre-reconciliation source quality separate from delivered bottom-level
 # backtest accuracy. Never score reconciled future shapes or choose new models.
+# Bottom-series histories are read into `cache` first, on a series I/O pool on
+# mounted storage (prefetch_series_histories()), then reused by the loop.
 hierarchical_selection_result <- function(run_info, run_log, source_selections, forecasts, splits,
                                           combos = NULL, cache = new.env(parent = emptyenv())) {
   hierarchy <- read_selection_hierarchy(run_info, cache)
@@ -953,10 +1021,14 @@ hierarchical_selection_result <- function(run_info, run_log, source_selections, 
   stored_combos <- utils::tail(hierarchy$hts_combos, length(hierarchy$original_combos))
   if (anyNA(match(combos, hierarchy$original_combos))) stop("Unknown original hierarchy series.", call. = FALSE)
   forecasts <- native_forecast_rows(forecasts, run_log$date_type)
+  stored_for <- stored_combos[match(combos, hierarchy$original_combos)]
+  prefetch_series_histories(run_info, stored_for, run_log, cache)
+  rows_by_combo <- forecast_rows_by_combo(forecasts, combos)
   selections <- stats::setNames(lapply(combos, function(combo) {
     stored <- stored_combos[match(combo, hierarchy$original_combos)]
     series <- read_series_history(run_info, stored, run_log, cache)
-    selected_forecast_accuracy(forecasts[forecasts$Combo == combo, , drop = FALSE],
+    rows <- if (is.null(rows_by_combo)) forecasts$Combo == combo else rows_by_combo[[combo]]
+    selected_forecast_accuracy(forecasts[rows, , drop = FALSE],
       series, splits, require_forecast = FALSE)
   }), combos)
   list(selections = selections, source_selections = source_selections,

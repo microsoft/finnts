@@ -659,6 +659,96 @@ model_recipe_files <- function(run_info, log_df, include_custom = FALSE) {
   )
 }
 
+#' Build a built-in model workflow without capturing its caller's data
+#'
+#' Model builders (see models.R) return workflows whose parsnip arguments and
+#' recipe steps are quosures or formulas bound to the builder's frame. That
+#' frame holds the training data, recipes and workflows, and builder arguments
+#' left unforced keep the caller's frame alive as well. Every saved, fitted or
+#' worker-shipped copy of the workflow therefore serialized those frames: in
+#' `model_workflows()` the sample series' data for every recipe and all other
+#' workflows. The builder is called with argument promises bound to the base
+#' environment, then each frame captured by the model spec or recipe steps is
+#' replaced by an environment holding only the values its expression names
+#' ([rebind_captured_frames()]). Argument values, tuning placeholders, fits and
+#' forecasts are unchanged; saved workflows and fitted models are smaller.
+#'
+#' @param builder Model builder function from models.R.
+#' @param args Named list of builder arguments, already limited to its formals.
+#'
+#' @return The workflow returned by `builder` with compact environments.
+#' @noRd
+build_model_workflow <- function(builder, args) {
+  workflow <- do.call(builder, args, quote = TRUE, envir = baseenv())
+  if (!is.null(workflow$fit$actions$model$spec)) {
+    workflow$fit$actions$model$spec <- rebind_captured_frames(workflow$fit$actions$model$spec)
+  }
+  if (!is.null(workflow$pre$actions$recipe$recipe$steps)) {
+    workflow$pre$actions$recipe$recipe$steps <- rebind_captured_frames(workflow$pre$actions$recipe$recipe$steps)
+  }
+  workflow
+}
+
+#' Rebind quosures and formulas that capture a function's frame
+#'
+#' Walks lists (data frames are left untouched) and rebinds every quosure or
+#' formula whose environment is a function-call frame rather than a top-level
+#' environment (namespace, package, global or base). The new environment
+#' ([lean_frame_copy()]) holds only the bindings its expression names, with the
+#' frame's top-level environment as parent, so evaluation finds the same values.
+#'
+#' @param x A parsnip model spec, a list of recipe steps, or any element of one.
+#'
+#' @return `x` with the same structure, names and classes.
+#' @noRd
+rebind_captured_frames <- function(x) {
+  is_frame <- function(env) {
+    is.environment(env) && !identical(env, emptyenv()) && !identical(topenv(env), env)
+  }
+  if (rlang::is_quosure(x)) {
+    env <- rlang::quo_get_env(x)
+    if (is_frame(env)) x <- rlang::quo_set_env(x, lean_frame_copy(all.names(rlang::quo_get_expr(x)), env))
+    return(x)
+  }
+  if (inherits(x, "formula")) {
+    env <- environment(x)
+    if (is_frame(env)) environment(x) <- lean_frame_copy(all.names(x), env)
+    return(x)
+  }
+  if (is.list(x) && !is.data.frame(x) && length(x) > 0) {
+    x[] <- lapply(x, rebind_captured_frames)
+  }
+  x
+}
+
+#' Copy the bindings an expression uses out of a function frame
+#'
+#' Looks up each name in `env` and its enclosing frames below their top-level
+#' environment, keeping the innermost binding as R's lookup would. Promises are
+#' forced. Names the frames do not define (functions, columns, package
+#' objects) are left to the parent, which is the same top-level environment
+#' the original lookup reached. A binding that cannot be evaluated, such as a
+#' missing argument, is skipped and stays unresolved as before.
+#'
+#' @param names Character vector of names used by an expression.
+#' @param env Function-call frame the expression was bound to.
+#'
+#' @return A new environment with those bindings and `topenv(env)` as parent.
+#' @noRd
+lean_frame_copy <- function(names, env) {
+  top <- topenv(env)
+  values <- list()
+  frame <- env
+  while (!identical(frame, top) && !identical(frame, emptyenv())) {
+    for (name in setdiff(intersect(names, ls(frame, all.names = TRUE)), names(values))) {
+      value <- tryCatch(list(get(name, envir = frame, inherits = FALSE)), error = function(e) NULL)
+      if (!is.null(value)) values[name] <- value
+    }
+    frame <- parent.env(frame)
+  }
+  list2env(values, parent = top)
+}
+
 #' Gets model workflows
 #'
 #' @param run_info run info
@@ -673,7 +763,9 @@ model_recipe_files <- function(run_info, log_df, include_custom = FALSE) {
 #'
 #' @details Custom models get workflows only on C1; built-in models only on
 #'   R1/R2. Errors when built-ins are selected without an R recipe; warns when
-#'   C1 was prepared without custom models.
+#'   C1 was prepared without custom models. Built-in workflows are created with
+#'   [build_model_workflow()], so saved and fitted copies hold only the argument
+#'   values they use, not this function's recipe data or other workflows.
 #'
 #' @return Writes the model workflow table and updated run log.
 #' @noRd
@@ -915,7 +1007,7 @@ model_workflows <- function(run_info,
       }
     }
 
-    model_workflow <- do.call(fn_to_invoke, inp_arg_list, quote = TRUE)
+    model_workflow <- build_model_workflow(fn_to_invoke, inp_arg_list)
 
     workflow_tbl <- tibble::tibble(
       Model_Name = model,

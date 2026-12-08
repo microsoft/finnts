@@ -2414,6 +2414,71 @@ test_that("all hierarchy routes use shared weights and preserve reconciled artif
   }
 })
 
+test_that("local reconciliation sends each worker only its own model's forecasts", {
+  fixture <- reconciliation_test_case(withr::local_tempdir(), "grouped_hierarchy")
+  second_model <- fixture$forecast %>%
+    dplyr::mutate(Model_ID = "meanf--local--R1", Model_Name = "meanf", Best_Model = "No", Forecast = Forecast * 1.1)
+  forecasts <- dplyr::bind_rows(fixture$forecast, second_model)
+  write_data(forecasts, "batch", fixture$run_info, "data", "forecasts", "-condensed")
+
+  exports <- foreach_export_recorder(exported_rows_with(c("Model_ID", "Forecast")))
+  testthat::local_mocked_bindings(
+    # A stand-in pool: the loop runs in this process through the recorder,
+    # which counts the rows doParallel would export.
+    par_start = function(...) list(cl = "stub-pool", packages = character(), foreach_operator = exports$operator),
+    .package = "finnts"
+  )
+
+  reconcile_hierarchical_data(fixture$run_info, "local_machine", "grouped_hierarchy",
+    negative_forecast = FALSE, date_type = "month", num_cores = 2)
+
+  # only the snaive rows that fill missing nodes are shared with every worker
+  expect_identical(exports$values, nrow(fixture$forecast))
+  for (model in c("Best-Model", "meanf--local--R1")) {
+    reconciled <- read_file(fixture$run_info,
+      path = paste0("/forecasts/", basename(artifact_test_path(fixture$run_info, "forecasts", model, "-reconciled"))))
+    expect_equal(nrow(reconciled), 12, info = model)
+    expect_identical(unique(reconciled$Model_ID), model)
+    expect_true(all(is.finite(reconciled$Forecast)), info = model)
+  }
+})
+
+test_that("sequential reconciliation filters each model's forecasts inside the loop", {
+  fixture <- reconciliation_test_case(withr::local_tempdir(), "grouped_hierarchy")
+  second_model <- fixture$forecast %>%
+    dplyr::mutate(Model_ID = "meanf--local--R1", Model_Name = "meanf", Best_Model = "No", Forecast = Forecast * 1.1)
+  write_data(dplyr::bind_rows(fixture$forecast, second_model), "batch", fixture$run_info, "data", "forecasts", "-condensed")
+  # Reconciled rows per model, sorted for comparison across runs.
+  read_reconciled <- function() {
+    lapply(stats::setNames(nm = c("Best-Model", "meanf--local--R1")), function(model) {
+      rows <- read_file(fixture$run_info,
+        path = paste0("/forecasts/", basename(artifact_test_path(fixture$run_info, "forecasts", model, "-reconciled"))))
+      as.data.frame(rows[order(rows$Combo, rows$Train_Test_ID, rows$Date), ])
+    })
+  }
+  # Runs the reconciliation with a recorder for the per-model loop items, either
+  # without a pool or with a stand-in pool. Returns the recorded item lists.
+  reconcile_with <- function(cl) {
+    items <- foreach_item_recorder("model_forecast_tbl")
+    testthat::local_mocked_bindings(
+      par_start = function(...) list(cl = cl, packages = character(), foreach_operator = items$operator),
+      .package = "finnts"
+    )
+    reconcile_hierarchical_data(fixture$run_info, NULL, "grouped_hierarchy",
+      negative_forecast = FALSE, date_type = "month", num_cores = 2)
+    items$values
+  }
+
+  pooled_items <- reconcile_with("stub-pool")
+  pooled <- read_reconciled()
+  sequential_items <- reconcile_with(NULL)
+
+  expect_true(all(vapply(pooled_items[[1]], is.data.frame, logical(1))))
+  # previously every model's rows were copied before the loop, holding the table twice
+  expect_false(any(vapply(sequential_items[[1]], is.data.frame, logical(1))))
+  expect_identical(read_reconciled(), pooled)
+})
+
 test_that("Spark hierarchy reads typed Parquet artifacts with simple-average rows", {
   skip_if_not_installed("arrow")
   directory <- withr::local_tempdir()
