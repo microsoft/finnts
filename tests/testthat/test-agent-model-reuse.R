@@ -108,7 +108,7 @@ test_that("regressor names read as numbers or logicals can't form a key", {
   expect_identical(agent_reuse_value(text$number, text_only = TRUE), "3.0")
 })
 
-test_that("only recorded iterations of the same version and series can supply models", {
+test_that("only recorded iterations of the same call, version and series can supply models", {
   run <- function(name, version = 1, seed = 123) {
     tibble::tibble(run_name = name, agent_version = version, run_global_models = FALSE, run_local_models = TRUE,
       global_model_recipes = "R1", feature_selection = FALSE, seed = seed, date_type = "month",
@@ -123,7 +123,9 @@ test_that("only recorded iterations of the same version and series can supply mo
     run(paste0("agent_other_", combo, "_20260101T000000Z_0")),
     run(paste0("agent_rid_", combo)),
     run(paste0("agent_rid_", combo, "_default")),
-    run(paste0("agent_rid_", combo, "_20260101T000000Z_3"), seed = NA)
+    run(paste0("agent_rid_", combo, "_20260101T000000Z_3"), seed = NA),
+    # an earlier iterate_forecast() call, possibly by another finnts build
+    run(paste0("agent_rid_", combo, "_20251231T000000Z_5"))
   )
   history <- tibble::tibble(agent_version = 1)
   attr(history, "run_logs") <- logs
@@ -297,16 +299,32 @@ test_that("an incomplete or missing source model is trained again", {
   forecast_path <- local_artifact_path(first, "forecasts", "-single_models", hash_data("A"))
   saved <- read_exact_artifact(first, forecast_path, character_columns = c("Combo", "Combo_ID", "Model_ID"))
   # drop one back-test row of meanf, as a failed fold leaves it
-  drop <- which(saved$Model_ID == "meanf--local--R1" & saved$Train_Test_ID == 2)[1]
-  write_data(saved[-drop, ], "A", first, "data", "forecasts", "-single_models")
+  dropped <- function(model) which(saved$Model_ID == model & saved$Train_Test_ID == 2)[1]
+  write_data(saved[-dropped("meanf--local--R1"), ], "A", first, "data", "forecasts", "-single_models")
   plan <- plan_agent_model_reuse(reuse_agent(), hash_data("A"), reuse_history(list(first)), reuse_run_name(1))
   plan$sources <- dplyr::bind_rows(
     dplyr::mutate(plan$sources, run_name = reuse_run_name(9)),
     plan$sources
   )
   counts <- reuse_fit_counter()
+  fit_path <- as.character(local_artifact_path(first, "models", "-single_models", hash_data("A"),
+    extension = "rds"))
+  fit_reads <- 0
+  real_read <- read_exact_artifact
+  testthat::local_mocked_bindings(read_exact_artifact = function(run_info, file_list, ...) {
+    if (fit_path %in% as.character(file_list)) fit_reads <<- fit_reads + 1
+    real_read(run_info, file_list, ...)
+  })
 
   reuse_iteration(path, 1, models, lag_periods = c(1, 2), reuse = plan)
   # the missing newest source reuses nothing; meanf is incomplete in the other
   expect_identical(counts$untuned, 1)
+  expect_identical(fit_reads, 1)
+
+  # a source with no complete model is never asked for its (possibly large) fits
+  write_data(saved[-c(dropped("meanf--local--R1"), dropped("snaive--local--R1")), ], "A", first, "data",
+    "forecasts", "-single_models")
+  reuse_iteration(path, 2, models, rolling_window_periods = c(3, 6), reuse = plan)
+  expect_identical(counts$untuned, 3)
+  expect_identical(fit_reads, 1)
 })

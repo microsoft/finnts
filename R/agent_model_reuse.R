@@ -1,15 +1,15 @@
 # Model reuse between Agent iterations.
 #
 # An Agent iteration is a new child run that prepares data and trains every
-# requested model. When an earlier iteration of the same Agent version trained
-# a (model, recipe) with exactly the same effective inputs, the new iteration
-# copies that model's saved forecasts and fit into its own run instead of
-# training it again. Local iterations copy per-series models; global
-# iterations copy the built-in global models (xgboost, chronos2, timegpt)
-# trained on every series at once. Results equal a full rerun because each
-# model is seeded and tuned independently of the others (see
-# .claude/rules/agent-runtime.md, "Iteration Model Reuse", and
-# tests/testthat/test-agent-model-reuse*.R).
+# requested model. When an earlier iteration of the same iterate_forecast()
+# call trained a (model, recipe) with exactly the same effective inputs, the
+# new iteration copies that model's saved forecasts and fit into its own run
+# instead of training it again. Local iterations copy per-series models;
+# global iterations copy the built-in global models (xgboost, chronos2,
+# timegpt) trained on every series at once. Results equal a full rerun because
+# each model is seeded and tuned independently of the others and every copy
+# comes from the same installed finnts (see .claude/rules/agent-runtime.md,
+# "Iteration Model Reuse", and tests/testthat/test-agent-model-reuse*.R).
 
 #' Dependency class of a built-in model for iteration reuse
 #'
@@ -170,14 +170,19 @@ agent_reuse_key <- function(log_row, model, recipe, custom = FALSE) {
 #' A source must be a recorded iterate iteration (not a forecast update child,
 #' see [is_agent_iterate_run()]) of the same Agent run ID and version and the
 #' same scope (the same series for local iterations, the global search for
-#' global ones), whose training finished. Partial and rejected selections are
-#' valid sources: completeness is checked per model. No reuse when it is
-#' disabled, for default re-forecasts, or for weekly projects whose forecasts
-#' are converted to daily (those files are overwritten with daily values that
-#' can't be converted back exactly). Custom Agent runs reuse built-in and
-#' custom models locally; their pinned contract is part of each custom model's
-#' key (see [agent_reuse_key()]). Global iterations reuse built-in global
-#' models only; custom global models always train again.
+#' global ones), whose training finished, created by the same
+#' [iterate_forecast()] call. Iterations of one call share the call's
+#' timestamp in their run names (`agent_<run ID>_<scope>_<timestamp>_<n>`), so
+#' iterations from an earlier call, such as one before a restart or a finnts
+#' upgrade, are never copied: their models may come from different training
+#' code. Partial and rejected selections are valid sources: completeness is
+#' checked per model. No reuse when it is disabled, for default re-forecasts,
+#' or for weekly projects whose forecasts are converted to daily (those files
+#' are overwritten with daily values that can't be converted back exactly).
+#' Custom Agent runs reuse built-in and custom models locally; their pinned
+#' contract is part of each custom model's key (see [agent_reuse_key()]).
+#' Global iterations reuse built-in global models only; custom global models
+#' always train again.
 #'
 #' @param agent_info Agent info. `model_reuse` is the kill switch read once by
 #'   [iterate_forecast()] from `getOption("finnts.agent_model_reuse", TRUE)`.
@@ -185,7 +190,8 @@ agent_reuse_key <- function(log_row, model, recipe, custom = FALSE) {
 #'   whose run names use `hash_data("all")` in its place.
 #' @param run_history Formatted run history from [load_run_results()] (its
 #'   `run_logs` attribute holds the full child logs), or `"No Previous Runs"`.
-#' @param run_name The new iteration's run name, never its own source.
+#' @param run_name The new iteration's run name, never its own source. Its
+#'   name without the trailing iteration number identifies the call.
 #'
 #' @return `NULL` when nothing can be reused, else a list with `sources`, the
 #'   eligible source run logs ordered newest first. No I/O.
@@ -212,7 +218,9 @@ plan_agent_model_reuse <- function(agent_info, combo, run_history, run_name) {
   } else {
     rep(FALSE, nrow(logs))
   }
+  call_prefix <- sub("_[0-9]+$", "", run_name)
   keep <- startsWith(name, paste0("agent_", agent_info$run_id, "_", scope, "_")) &
+    sub("_[0-9]+$", "", name) == call_prefix &
     is_agent_iterate_run(name) & name != run_name &
     !is.na(version) & version == as.numeric(agent_info$agent_version) &
     stats::complete.cases(as.data.frame(logs)[trained]) & !weekly_source
@@ -338,18 +346,24 @@ agent_reuse_complete <- function(rows, expected) {
 
 #' Read reusable models from an earlier iteration
 #'
-#' Reads the source iteration's forecast and fitted-model files once, by
-#' exact path. A local task reads its series' `-single_models` files; the
-#' global task reads the source's `All-Data` fits and every series'
-#' `-global_models` forecasts. The source's forecasts were rewritten by
-#' [final_models()]; [unfinalized_forecast_rows()] removes the selection and
-#' interval columns it added. Rows keep the source's values; the caller
-#' converts their column types to match freshly trained rows.
+#' Reads the source iteration's forecast files first, by exact path, and its
+#' fitted-model file only when at least one pending model's forecasts are
+#' complete, so a source with nothing reusable never pays for the fit file
+#' (the `All-Data` fit of a global run can be large). A local task reads its
+#' series' `-single_models` files; the global task reads every series'
+#' `-global_models` forecasts and the source's `All-Data` fits. The source's
+#' forecasts were rewritten by [final_models()]; [unfinalized_forecast_rows()]
+#' removes the selection and interval columns it added. Rows keep the source's
+#' values; the caller converts their column types to match freshly trained
+#' rows.
 #'
 #' A recorded source has its files, so a missing file only means nothing (or,
 #' for a missing series' global file, no incomplete model) is reused from it.
 #' Storage, authentication and parsing errors propagate. On mounted Spark
-#' storage, reads wait for files another node wrote recently.
+#' storage, reads wait for files another node wrote recently. Remote (Blob or
+#' OneDrive) reads are staged in fixed folders under `tempdir()`, one per
+#' process, overwritten by the next reuse read, so repeated iterations don't
+#' add copies.
 #'
 #' @param run_info The new run's run info; the source differs only in run name.
 #' @param source Source run name.
@@ -361,12 +375,15 @@ agent_reuse_complete <- function(rows, expected) {
 #' @param date_type Run date type.
 #' @param series For the global task, the run's series (`Combo` values);
 #'   `NULL` for a local task.
+#' @param pool Per-series I/O pool from [series_io_pool()] for the global
+#'   task's forecast reads, or `NULL` to read in this process.
 #'
 #' @return Named list (by workflow, `<Model_Name>--<local|global>--<recipe>`)
 #'   of lists with `rows` (forecast rows without `Horizon`) and `fit` (the
 #'   fitted workflow) for each complete model.
 #' @noRd
-read_agent_reuse_source <- function(run_info, source, combo_hash, models, expected, date_type, series = NULL) {
+read_agent_reuse_source <- function(run_info, source, combo_hash, models, expected, date_type, series = NULL,
+                                    pool = NULL) {
   source_info <- run_info
   source_info$run_name <- source
   global <- !is.null(series)
@@ -377,36 +394,101 @@ read_agent_reuse_source <- function(run_info, source, combo_hash, models, expect
   }
   fit_path <- local_artifact_path(source_info, "models", "-single_models",
     if (global) hash_data("All-Data") else combo_hash, extension = run_info$object_output)
-  read_both <- function() {
-    list(
-      forecasts = read_exact_artifact(source_info, forecast_path, allow_missing = TRUE,
-        character_columns = c("Combo", "Combo_ID", "Model_ID")),
-      fits = read_exact_artifact(source_info, fit_path, allow_missing = TRUE)
-    )
-  }
-  saved <- read_settled(read_both, function(value) {
-    is.data.frame(value$forecasts) && nrow(value$forecasts) > 0 && is.data.frame(value$fits) &&
-      nrow(value$fits) > 0 && (!global || all(series %in% as.character(value$forecasts$Combo)))
-  }, run_info$path, "reused model outputs")
-  if (!is.data.frame(saved$forecasts) || !nrow(saved$forecasts) ||
-    !is.data.frame(saved$fits) || !nrow(saved$fits)) {
+  # forked children share their parent's tempdir(), so the folder names the process
+  staging <- fs::path(tempdir(), paste0("finnts-reuse-staging-", Sys.getpid()))
+  missing <- function() {
     cli::cli_alert_info("Outputs of iteration {source} are missing; its models will be trained again.")
-    return(list())
+    list()
   }
-  forecasts <- unfinalized_forecast_rows(saved$forecasts, date_type)
+
+  forecasts <- read_settled(
+    function() read_agent_reuse_forecasts(source_info, forecast_path, pool, fs::path(staging, "forecasts")),
+    function(value) {
+      is.data.frame(value) && nrow(value) > 0 && (!global || all(series %in% as.character(value$Combo)))
+    }, run_info$path, "reused model forecasts")
+  if (!is.data.frame(forecasts) || !nrow(forecasts)) {
+    return(missing())
+  }
+  forecasts <- unfinalized_forecast_rows(forecasts, date_type)
   model_type <- if (global) "global" else "local"
-  result <- list()
+  complete <- list()
   for (index in seq_len(nrow(models))) {
     workflow_id <- paste(models$Model_Name[[index]], model_type, models$Model_Recipe[[index]], sep = "--")
     model_id <- models$Model_ID[[index]]
     rows <- forecasts[forecasts$Model_ID == model_id, , drop = FALSE]
-    fit <- saved$fits$Model_Fit[saved$fits$Model_ID == model_id]
-    if (length(fit) == 1L && nrow(rows) &&
-      agent_reuse_complete(rows, expected[[models$Model_Recipe[[index]]]])) {
-      result[[workflow_id]] <- list(rows = rows[, setdiff(names(rows), "Horizon"), drop = FALSE], fit = fit[[1]])
+    if (nrow(rows) && agent_reuse_complete(rows, expected[[models$Model_Recipe[[index]]]])) {
+      complete[[workflow_id]] <- list(model_id = model_id,
+        rows = rows[, setdiff(names(rows), "Horizon"), drop = FALSE])
+    }
+  }
+  if (!length(complete)) {
+    return(list())
+  }
+
+  fits <- read_settled(
+    function() {
+      read_exact_artifact(source_info, fit_path, allow_missing = TRUE, staging_dir = fs::path(staging, "fits"))
+    },
+    function(value) is.data.frame(value) && nrow(value) > 0, run_info$path, "reused model fits")
+  if (!is.data.frame(fits) || !nrow(fits)) {
+    return(missing())
+  }
+  result <- list()
+  for (workflow_id in names(complete)) {
+    fit <- fits$Model_Fit[fits$Model_ID == complete[[workflow_id]]$model_id]
+    if (length(fit) == 1L) {
+      result[[workflow_id]] <- list(rows = complete[[workflow_id]]$rows, fit = fit[[1]])
     }
   }
   result
+}
+
+#' Read a source iteration's forecast files for reuse
+#'
+#' One series' file, or every series' global file. With a pool (mounted
+#' storage and many series, see [series_io_workers()]) the files are read in
+#' chunks on its workers, which overlaps the mount's per-file waits; rows keep
+#' the order of `paths`. A pool that can't run (a lost worker) falls back to
+#' reading in this process; an error reading a file propagates either way.
+#'
+#' @param run_info Source run info.
+#' @param paths Exact forecast file paths.
+#' @param pool Pool from [series_io_pool()], or `NULL`.
+#' @param staging_dir Fixed staging folder for remote reads (see
+#'   [read_exact_artifact()]).
+#'
+#' @return The files' rows (`Combo`, `Combo_ID` and `Model_ID` as text), or
+#'   `NULL` when none of the files exists.
+#' @noRd
+read_agent_reuse_forecasts <- function(run_info, paths, pool = NULL, staging_dir = NULL) {
+  if (is.null(pool) || length(paths) < 2L) {
+    return(read_exact_artifact(run_info, paths, allow_missing = TRUE,
+      character_columns = c("Combo", "Combo_ID", "Model_ID"), staging_dir = staging_dir))
+  }
+  chunk_size <- ceiling(length(paths) / (4L * max(1L, length(pool))))
+  chunks <- unname(split(paths, ceiling(seq_along(paths) / chunk_size)))
+  items <- lapply(chunks, function(chunk) list(run_info = run_info, paths = chunk))
+  results <- tryCatch(series_io_apply(pool, items, read_agent_reuse_chunk), error = function(e) NULL)
+  if (is.null(results)) {
+    return(read_agent_reuse_forecasts(run_info, paths, NULL, staging_dir))
+  }
+  for (result in results) {
+    if (inherits(result, "error")) stop(result)
+  }
+  rows <- bind_rows_fill(results)
+  if (is.data.frame(rows) && nrow(rows)) rows else NULL
+}
+
+#' Read one chunk of a source's forecast files on an I/O pool worker
+#'
+#' @param item List with `run_info` (source run info, local or mounted
+#'   storage) and `paths` (exact file paths).
+#'
+#' @return The chunk's rows, or `NULL` when none of its files exists.
+#' @noRd
+read_agent_reuse_chunk <- function(item) {
+  read_exact_artifact(item$run_info, item$paths, allow_missing = TRUE,
+    character_columns = c("Combo", "Combo_ID", "Model_ID"))
 }
 
 #' Read every reusable model for one training task of a new Agent iteration
@@ -417,7 +499,10 @@ read_agent_reuse_source <- function(run_info, source, combo_hash, models, expect
 #' source whose copy is missing or incomplete falls back to an older
 #' identical one. A model is reused only when its saved forecasts are
 #' complete for the new run's own splits and, for global models, every
-#' series.
+#' series. The global task reads its many per-series files through one
+#' per-series I/O pool ([series_io_pool()]), started only on mounted Spark
+#' storage with at least 100 series and stopped when this returns; a pool
+#' that can't start leaves the reads in this process.
 #'
 #' @param run_info The new run's run info.
 #' @param combo_hash Hashed series identity used in artifact names, or
@@ -441,13 +526,15 @@ read_agent_reuse_models <- function(run_info, combo_hash, matches, model_recipe_
   }), recipes)
   expected <- lapply(data, agent_reuse_expected_keys, splits = splits, by_combo = global)
   series <- if (global) unique(as.character(unlist(lapply(data, function(recipe) recipe$Combo)))) else NULL
+  pool <- if (global) tryCatch(series_io_pool(run_info, length(series)), error = function(e) NULL) else NULL
+  on.exit(series_io_close(pool), add = TRUE)
   ids <- paste(matches$Model_Name, if (global) "global" else "local", matches$Model_Recipe, sep = "--")
   reused <- list()
   for (source in unique(matches$Source[order(matches$Rank)])) {
     pending <- matches[matches$Source == source & !ids %in% names(reused), , drop = FALSE]
     if (nrow(pending)) {
       reused <- c(reused, read_agent_reuse_source(run_info, source, combo_hash, pending, expected, date_type,
-        series = series))
+        series = series, pool = pool))
     }
   }
   reused

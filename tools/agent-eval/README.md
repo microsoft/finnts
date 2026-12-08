@@ -14,7 +14,7 @@ Use it before merging changes to Agent prompts, reasoning, proposal validation o
 - It is not under `tests/`, so testthat never finds it, and `.Rbuildignore` excludes it from the built package, so `R CMD check` and CRAN never see it. No workflow calls it.
 - It refuses to start when `CI`, `GITHUB_ACTIONS`, `TF_BUILD`, `BUILD_BUILDID`, `JENKINS_URL`, `_R_CHECK_PACKAGE_NAME_` or `R_TESTS` is set, or when `NOT_CRAN=false`.
 - A live run starts only with `--run`. Without it the script prints the plan and a cost estimate and exits.
-- It stops starting new jobs once tracked spend reaches `--max-usd` (default $100). Jobs already running still finish. It refuses to start when the estimate is above the cap.
+- It stops starting new jobs once tracked spend reaches `--max-usd` (default $100). Jobs already running still finish. It refuses to start when the estimate is above the cap. A crashed job's token use is lost, so its estimated cost counts instead.
 
 Never source or call it from tests, examples, vignettes or workflows.
 

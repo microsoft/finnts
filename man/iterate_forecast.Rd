@@ -82,16 +82,18 @@ reconciliation do not require retained source-node quality rankings. Final
 reconciliation publishes the selected mixture without future-quality scoring,
 whole-set fallback, or extra refitting.
 
-A series' later iterations copy each model an earlier iteration of the same
-Agent version trained on identical inputs (its saved forecasts and fit)
-instead of training it again, then select from the full requested pool as
-usual. Results match a full rerun; foundation-model outputs are those of
-the earlier call. Custom models are copied while their raw \code{C1} inputs are
-unchanged (built-in preprocessing doesn't reach them; \code{clean_missing_values}
-does). Global iterations and weekly projects that convert forecasts to
-daily always train every model. Set
-\code{options(finnts.agent_model_reuse = FALSE)} before calling to train every
-model in every iteration.
+Within one call, a series' later iterations copy each model an earlier
+iteration of that call trained on identical inputs (its saved forecasts and
+fit) instead of training it again, then select from the full requested pool
+as usual; later global iterations do the same for the built-in global
+models. Results match a full rerun; foundation-model outputs are those of
+the earlier iteration. Custom models are copied while their raw \code{C1} inputs
+are unchanged (built-in preprocessing doesn't reach them;
+\code{clean_missing_values} does); custom global models always train again.
+Iterations of an earlier call, such as before a restart, are never copied.
+Weekly projects that convert forecasts to daily always train every model.
+Set \code{options(finnts.agent_model_reuse = FALSE)} before calling to train
+every model in every iteration.
 
 Custom pools enrolled by \code{\link[=set_agent_info]{set_agent_info()}} constrain every proposal to
 approved models and original-scale R1 settings, plus the raw C1 recipe. Missing proposal fields

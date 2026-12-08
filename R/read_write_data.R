@@ -1150,12 +1150,19 @@ download_exact_artifact <- function(storage_object, path, destination, allow_mis
 #' @param missing_value Value returned for confirmed missing optional artifacts.
 #' @param character_columns Optional CSV identifier columns parsed as text.
 #' @param guess_max CSV rows sampled for type guessing; see [read_file()].
+#' @param staging_dir Optional fixed folder for staging remote paths. Each
+#'   read stages its files there as `<position>.<extension>`, overwriting the
+#'   previous read's files, so a caller that reads repeatedly (iteration
+#'   reuse) keeps at most one copy per position. `NULL` stages each path in a
+#'   new temporary directory. Local paths are never staged.
 #' @return The requested output, or NULL when all optional paths are absent.
-#'   Remote paths are staged once per distinct path in temporary directories.
+#'   Remote paths are staged once per distinct path, in new temporary
+#'   directories or in `staging_dir`.
 #'   Provider and strict read errors propagate; stored artifacts are not changed.
 #' @noRd
 read_exact_artifact <- function(run_info, file_list, return_type = "df", allow_missing = FALSE,
-                                 character_columns = NULL, missing_value = NULL, guess_max = 100) {
+                                 character_columns = NULL, missing_value = NULL, guess_max = 100,
+                                 staging_dir = NULL) {
   if (is.null(run_info$storage_object)) {
     if (allow_missing) {
       file_list <- local_artifact_files(file_list, allow_missing = TRUE)
@@ -1165,10 +1172,17 @@ read_exact_artifact <- function(run_info, file_list, return_type = "df", allow_m
       character_columns = character_columns, guess_max = guess_max))
   }
   staged <- character()
-  for (path in unique(as.character(file_list))) {
-    directory <- tempfile("finnts-artifact-")
+  paths <- unique(as.character(file_list))
+  for (index in seq_along(paths)) {
+    path <- paths[[index]]
+    if (is.null(staging_dir)) {
+      directory <- tempfile("finnts-artifact-")
+      destination <- fs::path(directory, fs::path_file(path))
+    } else {
+      directory <- staging_dir
+      destination <- fs::path(directory, paste0(index, ".", fs::path_ext(path)))
+    }
     fs::dir_create(directory)
-    destination <- fs::path(directory, fs::path_file(path))
     if (download_exact_artifact(run_info$storage_object, path, destination, allow_missing)) {
       staged <- c(staged, destination)
     }
@@ -1456,6 +1470,11 @@ get_recipe_data <- function(run_info,
 
 #' Condense forecast output files into less files
 #'
+#' Combines the run's per-series forecast files into batches of up to 10,000
+#' files, each saved as one `-condensed` file. `Combo`, `Combo_ID` and
+#' `Model_ID` are read as text so the condensed copies keep the series names
+#' exactly (for example `"007"` stays distinct from `"7"`).
+#'
 #' @param run_info run info using the [set_run_info()] function
 #' @param parallel_processing type of parallel processing to run
 #' @param num_cores number of cores to use
@@ -1519,7 +1538,8 @@ condense_data <- function(run_info,
 
     data <- read_file(run_info,
       file_list = files,
-      return_type = "df"
+      return_type = "df",
+      character_columns = c("Combo", "Combo_ID", "Model_ID")
     )
 
     write_data(

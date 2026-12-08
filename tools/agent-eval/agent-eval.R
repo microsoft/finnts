@@ -456,11 +456,16 @@ agent_eval_setting_changes <- function(iterations) {
 }
 
 # Read one finished job: its result file (written by the worker) and console log. Returns the job
-# row and its series and iteration rows; a job without a result file is "crashed".
-agent_eval_read_job <- function(job, out, price) {
+# row and its series and iteration rows. A job without a readable result file is "crashed"; its
+# token use is lost, so its USD is `crash_usd` (the job's planned spend) and `usd_estimated` is TRUE.
+agent_eval_read_job <- function(job, out, price, crash_usd = 0) {
   result_path <- file.path(out, "jobs", paste0(job$job_id, ".rds"))
   log <- file.path(out, "logs", paste0(job$job_id, ".log"))
-  res <- if (file.exists(result_path)) readRDS(result_path) else NULL
+  res <- if (file.exists(result_path)) {
+    tryCatch(readRDS(result_path), error = function(e) {
+      list(error = paste("result unreadable; see log:", conditionMessage(e)))
+    })
+  }
   counts <- agent_eval_log_counts(log)
   iterations <- res$iterations
   changes <- agent_eval_setting_changes(iterations)
@@ -473,7 +478,8 @@ agent_eval_read_job <- function(job, out, price) {
     input_tokens = if (is.null(tokens)) 0 else sum(tokens$input),
     cached_tokens = if (is.null(tokens)) 0 else sum(tokens$cached_input),
     output_tokens = if (is.null(tokens)) 0 else sum(tokens$output),
-    usd = agent_eval_usd(tokens, price), as.data.frame(counts),
+    usd = if (is.null(tokens)) crash_usd else agent_eval_usd(tokens, price),
+    usd_estimated = is.null(tokens), as.data.frame(counts),
     changed_iterations = length(changes), multi_change_iterations = sum(changes > 1))
   with_job <- function(x) {
     if (is.null(x) || !nrow(x)) return(NULL)
@@ -511,7 +517,10 @@ agent_eval_run_jobs <- function(plan, ctx) {
     for (id in names(running)) {
       if (running[[id]]$is_alive()) next
       job <- plan[plan$job_id == id, , drop = FALSE]
-      finished[[id]] <- agent_eval_read_job(job, ctx$out, ctx$price)
+      # a crashed live job's tokens are lost; count its planned spend so the cap still holds
+      crash_usd <- if (ctx$self_test) 0 else
+        agent_eval_or(agent_eval_estimate(job, ctx$cases, ctx$settings, ctx$price, ctx$opts)$usd, 0)
+      finished[[id]] <- agent_eval_read_job(job, ctx$out, ctx$price, crash_usd)
       running[[id]] <- NULL
       row <- finished[[id]]$job
       spent <- spent + row$usd
@@ -626,7 +635,11 @@ agent_eval_report <- function(ctx, results, accuracy, verdict, estimate) {
     if (ctx$self_test) "- LLM: scripted self-test stand-in (no provider calls)" else
       sprintf("- LLM: %s; prices per million tokens: input $%s, cached $%s, output $%s; estimate before the run $%s",
         ctx$opts$model, ctx$price[["input"]], ctx$price[["cached"]], ctx$price[["output"]], f(estimate$usd, 2)),
-    sprintf("- Spend: $%s tracked%s", f(sum(jobs$usd), 2), if (results$stopped_by_budget) "; stopped early at the budget cap" else ""),
+    sprintf("- Spend: $%s tracked%s%s", f(sum(jobs$usd), 2),
+      if (any(jobs$usd_estimated & jobs$usd > 0)) {
+        sprintf(", including $%s estimated for crashed jobs", f(sum(jobs$usd[jobs$usd_estimated]), 2))
+      } else "",
+      if (results$stopped_by_budget) "; stopped early at the budget cap" else ""),
     "", sprintf("## Verdict: %s", verdict$verdict), "", paste0("- ", verdict$reasons), "",
     "## Accuracy: best WMAPE per series, averaged over repeats (lower is better)", ""
   )

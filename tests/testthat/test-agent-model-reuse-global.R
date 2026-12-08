@@ -24,7 +24,8 @@ test_that("global iterations plan from earlier global iterations of the same ver
   plan <- plan_agent_model_reuse(reuse_agent(), NULL, history, current)
   expect_identical(plan$sources$run_name, paste0("agent_rid_", all, "_20260101T000000Z_", c(1, 0)))
   # a local search never takes global iterations as sources
-  local <- plan_agent_model_reuse(reuse_agent(), hash_data("A"), history, paste0("agent_rid_", hash_data("A"), "_x_1"))
+  local <- plan_agent_model_reuse(reuse_agent(), hash_data("A"), history,
+    paste0("agent_rid_", hash_data("A"), "_20260101T000000Z_1"))
   expect_identical(local$sources$run_name, paste0("agent_rid_", hash_data("A"), "_20260101T000000Z_0"))
   off <- reuse_agent()
   off$model_reuse <- FALSE
@@ -109,6 +110,50 @@ test_that("a global setting the model uses, or an incomplete source, trains it a
   write_data(saved[-drop, ], "B", first, "data", "forecasts", "-global_models")
   reuse_global_iteration(path, 2, seasonal_period = c(4, 6), reuse = plan)
   expect_identical(counts$tuned, 2)
+})
+
+test_that("global reuse reads series files on an I/O pool and in this process when the pool fails", {
+  skip_on_cran()
+  skip_if_not_installed("xgboost")
+  path <- withr::local_tempdir()
+  first <- reuse_global_iteration(path, 0)
+  plan <- plan_agent_model_reuse(reuse_agent(), NULL, reuse_history(list(first)), reuse_global_run_name(1))
+  paths <- local_artifact_path(first, "forecasts", "-global_models", vapply(c("A", "B", "C"), hash_data, character(1)))
+  sequential <- read_agent_reuse_forecasts(first, paths)
+  pool <- new.env()
+  pool$chunks <- 0
+  pool$closed <- character()
+  pool$fail <- FALSE
+  # a stand-in pool that runs its tasks in this process
+  testthat::local_mocked_bindings(
+    series_io_pool = function(...) "stub-pool",
+    series_io_close = function(cl) pool$closed <- c(pool$closed, cl),
+    series_io_apply = function(cl, items, task) {
+      if (identical(task, read_agent_reuse_chunk)) {
+        if (pool$fail) stop("lost worker")
+        pool$chunks <- pool$chunks + length(items)
+      }
+      lapply(items, series_io_try, task = task)
+    }
+  )
+
+  expect_equal(read_agent_reuse_forecasts(first, paths, "stub-pool"), sequential, ignore_attr = "problems")
+  expect_identical(pool$chunks, 3)
+  pool$fail <- TRUE
+  expect_equal(read_agent_reuse_forecasts(first, paths, "stub-pool"), sequential, ignore_attr = "problems")
+  pool$fail <- FALSE
+
+  counts <- reuse_fit_counter()
+  reuse_global_iteration(path, 1, seasonal_period = c(4, 6), reuse = plan)
+  expect_identical(counts$tuned, 0)
+  expect_identical(pool$chunks, 6)
+  expect_true("stub-pool" %in% pool$closed)
+
+  # an error reading a series' file is raised, never taken as a missing file
+  testthat::local_mocked_bindings(series_io_apply = function(cl, items, task) {
+    list(simpleError("storage access denied"))
+  })
+  expect_error(read_agent_reuse_forecasts(first, paths, "stub-pool"), "storage access denied", fixed = TRUE)
 })
 
 test_that("a global submission hands training its reuse plan and keeps it out of finalization", {
