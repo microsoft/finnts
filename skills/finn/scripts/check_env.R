@@ -26,7 +26,7 @@ finn_main(function(args) {
   }
   copilot <- if (is.na(versions[["finnts"]])) NULL else finn_copilot_status(finn_arg(args, "copilot_command", "copilot"))
 
-  r_ok <- getRversion() >= "4.1.0"
+  r_ok <- getRversion() >= "4.3.0"
   data <- list(
     r_version = as.character(getRversion()),
     r_ok = r_ok,
@@ -61,7 +61,7 @@ finn_main(function(args) {
   }
 
   if (!r_ok) {
-    return(finn_result(FALSE, "blocked", "R 4.1 or newer is required. Install a newer R, then run this check again.", data))
+    return(finn_result(FALSE, "blocked", "R 4.3 or newer is required. Install a newer R, then run this check again.", data))
   }
   if (length(missing) > 0) {
     return(finn_result(

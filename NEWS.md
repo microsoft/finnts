@@ -1,4 +1,4 @@
-# finnts 0.7.0.9025 (DEVELOPMENT VERSION)
+# finnts 0.7.0.9026 (DEVELOPMENT VERSION)
 
 ## Improvements
 
@@ -253,7 +253,8 @@
 
 ## Breaking Changes
 
--   Requires R 4.1 and tune 2.0.1 or later; minimum dials, parsnip, recipes, rsample and workflows versions also rise.
+-   Requires R 4.3 and tune 2.0.1 or later; minimum dials, parsnip, recipes, rsample and workflows versions also rise.
+  -   Current CRAN releases of required packages no longer install on older R; for example, modeltime's xgboost import needs R 4.3.
   -   Adds `future`, `future.apply` and `parallelly` imports; all were already installed through existing dependencies.
   -   Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.
   -   Upgrade Spark cluster libraries to these versions before installing this finnts version.

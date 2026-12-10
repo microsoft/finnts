@@ -4,7 +4,7 @@
 
 Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/find_rscript.ps1` (Windows)
 or `sh scripts/find_rscript.sh` (macOS/Linux).
-It prints the Rscript path. If none is found, tell the user R 4.1 or newer is needed and
+It prints the Rscript path. If none is found, tell the user R 4.3 or newer is needed and
 point them to https://cloud.r-project.org. Installing R itself is the user's choice; do
 not run an installer without explicit approval.
 
