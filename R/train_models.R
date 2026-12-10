@@ -562,6 +562,11 @@ train_models <- function(run_info,
       inner_cl <- par_info$cl
       inner_packages <- par_info$packages
 
+      # built-in model errors are removed from the results below; keep each
+      # one's message so a run where every model fails can say why
+      model_failures <- new.env(parent = emptyenv())
+      model_failures$messages <- character()
+
       model_tbl <- foreach::foreach(
         model_run = model_workflow_tbl %>%
           dplyr::select(Model_Name, Model_Recipe) %>%
@@ -757,13 +762,7 @@ train_models <- function(run_info,
         # refit on all train test splits
         set.seed(seed)
 
-        refit_tbl <- if (is_custom) {
-          custom_run_fit_resamples(finalized_workflow, prep_data,
-            create_splits(prep_data, model_train_test_tbl),
-            tune::control_resamples(allow_par = inner_parallel, save_pred = TRUE,
-              pkgs = c(inner_packages, "finnts"), parallel_over = "everything")) %>%
-            base::suppressMessages() %>% base::suppressWarnings()
-        } else tune::fit_resamples(
+        refit_resamples <- if (is_custom) NULL else tune::fit_resamples(
           object = discarded_fit_workflow(finalized_workflow),
           resamples = create_splits(prep_data, model_train_test_tbl),
           metrics = model_tuning_metrics(),
@@ -774,9 +773,20 @@ train_models <- function(run_info,
             parallel_over = "everything"
           )
         ) %>%
-          collect_resample_predictions(model) %>%
           base::suppressMessages() %>%
           base::suppressWarnings()
+
+        refit_tbl <- if (is_custom) {
+          custom_run_fit_resamples(finalized_workflow, prep_data,
+            create_splits(prep_data, model_train_test_tbl),
+            tune::control_resamples(allow_par = inner_parallel, save_pred = TRUE,
+              pkgs = c(inner_packages, "finnts"), parallel_over = "everything")) %>%
+            base::suppressMessages() %>% base::suppressWarnings()
+        } else {
+          collect_resample_predictions(refit_resamples, model) %>%
+            base::suppressMessages() %>%
+            base::suppressWarnings()
+        }
 
         if (is_custom) custom_run_check_predictions(refit_tbl, prep_data,
           create_splits(prep_data, model_train_test_tbl))
@@ -799,8 +809,9 @@ train_models <- function(run_info,
 
         # check for future forecast
         if (as.numeric(min(unique(final_fcst$Train_Test_ID))) != 1) {
-          stop("model is missing future forecast")
+          stop(missing_future_forecast_message(refit_resamples))
         }
+        rm(refit_resamples)
 
         # undo differencing transformation
         if (transformed_recipe & stationary & model %in% multivariate_model_list & !(model %in% foundation_model_list)) {
@@ -887,6 +898,8 @@ train_models <- function(run_info,
         }, error = function(error) {
           if (is_custom) stop("Custom model ", model, " [", custom_run$pool$custom[[model]]$version_id,
             "] ", if (combo_hash == "All-Data") "global" else "local", ": ", conditionMessage(error), call. = FALSE)
+          model_failures$messages <- c(model_failures$messages,
+            paste0(model, " (", data_prep_recipe, "): ", conditionMessage(error)))
           if (!is.null(custom_run) && !debug) return(NULL)
           stop(error)
         })
@@ -896,7 +909,7 @@ train_models <- function(run_info,
 
       # ensure at least one model ran successfully
       if (is.null(model_tbl)) {
-        stop("All models failed to train")
+        stop(all_models_failed_message(model_failures$messages))
       }
 
       # write outputs
@@ -1108,6 +1121,54 @@ resample_failure_message <- function(results, model, splits) {
   paste0("Model '", model, "' failed on every ", splits, " split: ", reason)
 }
 
+#' Explain why a refit has no future forecast
+#'
+#' The back-test refit's split with `Train_Test_ID` 1 is the future forecast.
+#' When its fit or prediction fails, tune keeps the error as a note on that
+#' resample and drops its predictions, so callers could only report "model is
+#' missing future forecast" while the cause, such as non-finite multistep
+#' predictions, was lost even with `debug = TRUE`.
+#'
+#' @param resamples A `tune::fit_resamples()` result, or `NULL` (custom
+#'   models, whose refits are not tune results).
+#'
+#' @return "model is missing future forecast", followed by ": " and tune's
+#'   error note for split 1 (or its first error note when split 1 has none)
+#'   when tune recorded an error.
+#' @noRd
+missing_future_forecast_message <- function(resamples) {
+  message <- "model is missing future forecast"
+  notes <- tryCatch(tune::collect_notes(resamples), error = function(e) NULL)
+  if (!is.data.frame(notes) || !all(c("id", "note") %in% names(notes))) {
+    return(message)
+  }
+  if ("type" %in% names(notes)) notes <- notes[notes$type == "error", , drop = FALSE]
+  if (nrow(notes) == 0L) {
+    return(message)
+  }
+  future <- notes[notes$id == "1", , drop = FALSE]
+  paste0(message, ": ", if (nrow(future) > 0L) future$note[[1]] else notes$note[[1]])
+}
+
+#' Explain why every model of a training task failed
+#'
+#' Training removes a failed built-in model from its results so the others can
+#' still be used. When none is left, the bare "All models failed to train" hid
+#' every cause from Agent and Spark logs.
+#'
+#' @param failures Character vector of "<model> (<recipe>): <error message>"
+#'   entries, in the order the models failed; may be empty.
+#'
+#' @return "All models failed to train", followed by one "- " line per failure
+#'   when any were recorded.
+#' @noRd
+all_models_failed_message <- function(failures) {
+  if (length(failures) == 0L) {
+    return("All models failed to train")
+  }
+  paste0("All models failed to train:\n", paste0("- ", failures, collapse = "\n"))
+}
+
 #' Back-test predictions of a `fit_resamples()` result
 #'
 #' @param resamples A `tune::fit_resamples()` result run with `save_pred = TRUE`.
@@ -1127,11 +1188,20 @@ collect_resample_predictions <- function(resamples, model) {
 
 #' Best RMSE hyperparameters of a tuning result
 #'
+#' tune averages each candidate's RMSE over only the validation splits it
+#' scored on, so a candidate that failed on most splits can win on a few easy
+#' ones and then fail its refit. Candidates are therefore ranked by coverage
+#' first: only those that scored on the most validation splits compete, and
+#' among them the lowest mean RMSE wins (ties keep tune's candidate order).
+#' When every candidate scored on the same splits, the result is exactly
+#' `tune::select_best()`.
+#'
 #' @param tune_results A `tune::tune_grid()` result.
 #' @param model Model name for the error.
 #'
-#' @return `tune::select_best(tune_results, metric = "rmse")`. When every
-#'   candidate failed on every validation split, errors with
+#' @return A one-row tibble of the chosen candidate's tuning parameters and
+#'   `.config`, as `tune::select_best(tune_results, metric = "rmse")` returns.
+#'   When every candidate failed on every validation split, errors with
 #'   `resample_failure_message()` instead of tune's "All models failed".
 #' @noRd
 select_best_rmse <- function(tune_results, model) {
@@ -1139,7 +1209,15 @@ select_best_rmse <- function(tune_results, model) {
   if (length(failed) > 0L && all(failed)) {
     stop(resample_failure_message(tune_results, model, "validation"), call. = FALSE)
   }
-  tune::select_best(tune_results, metric = "rmse")
+  candidates <- tune::collect_metrics(tune_results)
+  candidates <- candidates[candidates$.metric == "rmse", , drop = FALSE]
+  if (length(unique(candidates$n)) <= 1L) {
+    return(tune::select_best(tune_results, metric = "rmse"))
+  }
+  complete <- candidates[candidates$n == max(candidates$n), , drop = FALSE]
+  best <- complete[order(complete$mean), , drop = FALSE][1L, , drop = FALSE]
+  parameters <- tune::.get_tune_parameter_names(tune_results)
+  best[, c(parameters, ".config"), drop = FALSE]
 }
 
 #' Whether a workflow has hyperparameters to tune

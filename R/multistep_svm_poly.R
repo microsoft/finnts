@@ -6,6 +6,8 @@
 #' engine registration, on every parallel worker before fitting. The fit
 #' function is registered with its package, so parsnip finds it where finnts is
 #' loaded but not attached (Spark workers, background jobs, finnts:: callers).
+#' `degree` is tuned as a whole number from 1 to 3, as parsnip registers it for
+#' kernlab's `svm_poly()`: kernlab needs an integer degree.
 #'
 #' @return NA
 #' @noRd
@@ -33,7 +35,7 @@ make_svm_poly_multistep <- function() {
     eng          = "svm_poly_multistep_horizon",
     parsnip      = "degree",
     original     = "degree",
-    func         = list(pkg = "dials", fun = "degree"),
+    func         = list(pkg = "dials", fun = "prod_degree", range = c(1L, 3L)),
     has_submodel = FALSE
   )
   parsnip::set_model_arg(
@@ -136,7 +138,8 @@ make_svm_poly_multistep <- function() {
 #'  The only possible value for this model is "regression".
 #' @param cost A positive number for the cost of predicting
 #'   a sample within or on the wrong side of the margin.
-#' @param degree A positive number for polynomial degree.
+#' @param degree A positive whole number for polynomial degree. Fractional
+#'   values are truncated, as kernlab does when training.
 #' @param scale_factor A positive number for the polynomial
 #'   scaling factor.
 #' @param margin A positive number for the epsilon in the SVM
@@ -205,7 +208,8 @@ print.svm_poly_multistep <- function(x, ...) {
 #' @param parameters parameters
 #' @param cost A positive number for the cost of predicting
 #'   a sample within or on the wrong side of the margin.
-#' @param degree A positive number for polynomial degree.
+#' @param degree A positive whole number for polynomial degree. Fractional
+#'   values are truncated, as kernlab does when training.
 #' @param scale_factor A positive number for the polynomial
 #'   scaling factor.
 #' @param margin A positive number for the epsilon in the SVM
@@ -300,11 +304,18 @@ translate.svm_poly_multistep <- function(x, engine = x$engine, ...) {
 
 #' Bridge SVM-POLY Multistep Modeling function
 #'
+#' Fits one kernlab polynomial SVM per lag submodel. `degree` is truncated to
+#' a whole number first: kernlab trains with the truncated degree but would
+#' predict with a fractional one, and a fractional power of a negative kernel
+#' base is NaN. Saved hyperparameter grids and fits from earlier versions can
+#' hold fractional degrees.
+#'
 #' @param x A dataframe of xreg (exogenous regressors)
 #' @param y A numeric vector of values to fit
 #' @param C A positive number for the cost of predicting
 #'   a sample within or on the wrong side of the margin.
-#' @param degree A positive number for polynomial degree.
+#' @param degree A positive whole number for polynomial degree. Fractional
+#'   values are truncated.
 #' @param scale A positive number for the polynomial
 #'   scaling factor.
 #' @param epsilon A positive number for the epsilon in the SVM
@@ -355,7 +366,7 @@ svm_poly_multistep_fit_impl <- function(x, y,
   svm_reg_spec <- parsnip::svm_poly(
     mode = "regression",
     cost = C,
-    degree = degree,
+    degree = if (is.numeric(degree)) as.integer(degree) else degree,
     scale_factor = scale,
     margin = epsilon
   ) %>%

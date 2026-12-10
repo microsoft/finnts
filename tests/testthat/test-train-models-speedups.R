@@ -124,6 +124,92 @@ test_that("untuned validation failure reports the reason tune_grid() reported", 
   )
 })
 
+# A real tune_grid() result for three lasso penalties on three validation splits
+# of one monthly series with two predictors, whose metrics callers remove to
+# simulate candidates that failed some splits. Input: list of the penalties to
+# drop from each split's metrics, and an optional RMSE to give penalty 5 on the
+# splits it keeps. Returns the edited tune result.
+coverage_tune_result <- function(drop = list(), rmse_5 = NULL) {
+  set.seed(1)
+  dates <- seq(as.Date("2020-01-01"), by = "month", length.out = 36)
+  data <- tibble::tibble(Combo = "A", Date = dates, x = stats::rnorm(36), z = stats::rnorm(36))
+  data$Target <- 2 * data$x + stats::rnorm(36)
+  splits <- tibble::tibble(
+    Run_Type = "Validation", Train_Test_ID = c(4, 5, 6),
+    Train_End = dates[c(24, 27, 30)], Test_End = dates[c(27, 30, 33)]
+  )
+  workflow <- workflows::workflow() %>%
+    workflows::add_recipe(recipes::recipe(Target ~ x + z, data = data)) %>%
+    workflows::add_model(parsnip::linear_reg(penalty = tune::tune(), mixture = 1) %>% parsnip::set_engine("glmnet"))
+  result <- tune::tune_grid(workflow,
+    resamples = create_splits(data, splits), grid = tibble::tibble(penalty = c(0.001, 0.1, 5)),
+    metrics = model_tuning_metrics()
+  ) %>%
+    suppressMessages() %>%
+    suppressWarnings()
+  metrics <- result$.metrics
+  for (i in seq_along(metrics)) {
+    if (!is.null(rmse_5)) metrics[[i]]$.estimate[metrics[[i]]$penalty == 5] <- rmse_5
+    metrics[[i]] <- metrics[[i]][!metrics[[i]]$penalty %in% drop[[as.character(i)]], ]
+  }
+  result$.metrics <- metrics
+  result
+}
+
+test_that("hyperparameter selection prefers candidates that scored on every validation split", {
+  # penalty 5 scored only on the last split, with the lowest RMSE of all
+  partial <- coverage_tune_result(drop = list("1" = 5, "2" = 5), rmse_5 = 0.01)
+  expect_identical(tune::select_best(partial, metric = "rmse")$penalty, 5)
+
+  summary <- tune::collect_metrics(partial)
+  complete <- summary[summary$n == 3, ]
+  best <- select_best_rmse(partial, "glmnet")
+  expect_identical(best$penalty, complete$penalty[which.min(complete$mean)])
+  expect_named(best, c("penalty", ".config"))
+})
+
+test_that("hyperparameter selection without a complete candidate prefers the most covered", {
+  # penalties 0.001 and 0.1 each miss one split; penalty 5 scored on one split only
+  partial <- coverage_tune_result(drop = list("1" = c(0.001, 5), "2" = c(0.1, 5)), rmse_5 = 0.01)
+  summary <- tune::collect_metrics(partial)
+  expect_identical(sort(summary$n), c(1L, 2L, 2L))
+
+  covered <- summary[summary$n == 2, ]
+  expect_identical(
+    select_best_rmse(partial, "glmnet")$penalty,
+    covered$penalty[which.min(covered$mean)]
+  )
+})
+
+test_that("hyperparameter selection is unchanged when every candidate scored on every split", {
+  complete <- coverage_tune_result()
+  expect_identical(select_best_rmse(complete, "glmnet"), tune::select_best(complete, metric = "rmse"))
+})
+
+test_that("a refit without a future forecast names the future split's error", {
+  # Train_Test_ID 1 gets the window whose targets are all missing, so only the
+  # future split's fit fails
+  target <- 100 + seq_len(36)
+  target[1:24] <- NA
+  case <- untuned_case(target)
+  splits <- dplyr::mutate(case$splits, Run_Type = "Back_Test", Train_Test_ID = c(1, 2, 3))
+  resamples <- tune::fit_resamples(case$workflow,
+    resamples = create_splits(case$data, splits), metrics = model_tuning_metrics(),
+    control = tune::control_resamples(save_pred = TRUE)
+  ) %>%
+    suppressMessages() %>%
+    suppressWarnings()
+  expect_setequal(as.numeric(collect_resample_predictions(resamples, "lm")$id), c(2, 3))
+
+  notes <- tune::collect_notes(resamples)
+  future_note <- notes$note[notes$id == "1" & notes$type == "error"][[1]]
+  expect_identical(
+    missing_future_forecast_message(resamples),
+    paste0("model is missing future forecast: ", future_note)
+  )
+  expect_identical(missing_future_forecast_message(NULL), "model is missing future forecast")
+})
+
 test_that("only multistep xgboost workflows are marked as discarded fits", {
   data <- tibble::tibble(
     Date = seq(as.Date("2020-01-01"), by = "month", length.out = 12),

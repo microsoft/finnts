@@ -395,6 +395,11 @@ ensemble_models <- function(run_info,
       inner_cl <- par_info$cl
       inner_packages <- par_info$packages
 
+      # failed models are removed from the results below; keep each one's
+      # message so a run where every model fails can say why
+      model_failures <- new.env(parent = emptyenv())
+      model_failures$messages <- character()
+
       model_tbl <- foreach::foreach(
         model_run = model_workflow_tbl %>%
           dplyr::select(Model_Name) %>%
@@ -410,6 +415,7 @@ ensemble_models <- function(run_info,
         model <- model_run %>%
           dplyr::pull(Model_Name)
 
+        tryCatch({
         workflow <- model_workflow_tbl %>%
           dplyr::filter(Model_Name == model) %>%
           dplyr::select(Model_Workflow)
@@ -498,13 +504,19 @@ ensemble_models <- function(run_info,
         )
 
         return(final_return_tbl)
+        }, error = function(error) {
+          model_failures$messages <- c(model_failures$messages,
+            paste0(model, " (ensemble): ", conditionMessage(error)))
+          stop(error)
+        })
       }
 
       par_end(inner_cl)
 
-      # ensure at least one model ran successfully
-      if (nrow(model_tbl) < 1) {
-        stop("All models failed to train")
+      # ensure at least one model ran successfully; foreach returns NULL when
+      # every model was removed
+      if (is.null(model_tbl) || nrow(model_tbl) < 1) {
+        stop(all_models_failed_message(model_failures$messages))
       }
 
       # get final combined results and final fitted models

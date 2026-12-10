@@ -22,7 +22,7 @@ The consumers of these lists usually need no edits, but confirm the model flows 
 
 - [ ] `get_available_agent_models()` derives from `list_models()` minus foundation models, intersected with `list_global_models()` for global runs. Confirm the model appears where intended.
 - [ ] Decide whether the model belongs in the first-iteration rule lists `models_rule_10a`, `models_rule_10b`, and `models_rule_10c`, and update the matching prompt text for rules 9-A/9-B/9-C and the example JSON.
-- [ ] If the model consumes `seasonal_period`, add it to prompt rule 8-H and to the custom-period validation that currently requires `stlm-arima`, `stlm-ets`, or `tbats`.
+- [ ] If the model consumes `seasonal_period`, add it to prompt rule 8-H and to the custom-period validation that currently requires `stlm-arima`, `stlm-ets`, or `tbats`. Rule 8-J and `agent_seasonal_period_limit()` then limit its periods to less than half of the most recent validation split's training periods; confirm the model needs at least two full cycles, or adjust that limit.
 - [ ] Preserve the [iteration selection policy](../../.claude/rules/agent-runtime.md#iteration-selection-policy); adding a model must not change how iterations are compared.
 
 ## 4. Agent Update (`R/agent_update_forecast.R`)

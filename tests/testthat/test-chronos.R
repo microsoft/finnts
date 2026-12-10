@@ -1009,6 +1009,22 @@ test_that("training reports why a model failed on every validation split", {
   )
 })
 
+test_that("training without debug names each failed model's cause", {
+  withr::local_envvar(CHRONOS_API_URL = "", CHRONOS_API_TOKEN = "")
+  info <- standard_run(withr::local_tempdir())
+  prep_models(info, models_to_run = "chronos2", run_ensemble_models = FALSE,
+    back_test_scenarios = 1, num_hyperparameters = 1)
+
+  expect_error(
+    train_models(info, run_local_models = TRUE, run_global_models = FALSE, debug = FALSE),
+    paste0(
+      "All models failed to train:\n- chronos2 (R1): Model 'chronos2' failed on every validation split: ",
+      "Environment variable 'CHRONOS_API_URL' is not set"
+    ),
+    fixed = TRUE
+  )
+})
+
 test_that("update refits report why a model failed on every back-test split", {
   withr::local_envvar(CHRONOS_API_URL = "", CHRONOS_API_TOKEN = "")
   info <- standard_run(withr::local_tempdir())

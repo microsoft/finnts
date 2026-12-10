@@ -501,6 +501,130 @@ test_that("all LLM-controlled fields are validated before submission", {
   expect_match(conditionMessage(global_recipe_error), "must prepare R1", fixed = TRUE)
 })
 
+# Agent metadata with 41 months of monthly history and a 7-month horizon, whose
+# most recent validation split trains on 32 months.
+seasonal_limit_agent_info <- function() {
+  utils::modifyList(make_graceful_abort_agent_info(), list(
+    hist_start_date = as.Date("2023-07-01"),
+    hist_end_date = as.Date("2026-11-01"),
+    forecast_horizon = 7
+  ))
+}
+
+test_that("the seasonal-period limit comes from the most recent validation split", {
+  agent_info <- seasonal_limit_agent_info()
+  expect_identical(agent_seasonal_period_limit(agent_info), 32L)
+
+  # reloaded Agent metadata holds dates as text
+  agent_info$hist_end_date <- "2026-11-01"
+  expect_identical(agent_seasonal_period_limit(agent_info), 32L)
+
+  agent_info$hist_start_date <- NULL
+  expect_null(agent_seasonal_period_limit(agent_info))
+})
+
+test_that("seasonal periods must leave two full cycles in the training window", {
+  agent_info <- seasonal_limit_agent_info()
+  # Validate one local proposal. Returns the validated input list.
+  validate <- function(seasonal_period, models_to_run = "stlm-arima", limit = 32L) {
+    validate_agent_proposal(
+      jsonlite::fromJSON(make_agent_response(seasonal_period = seasonal_period, models_to_run = models_to_run)),
+      agent_info = agent_info,
+      combo = "combo-hash",
+      available_models = c("arima", "ets", "stlm-arima", "tbats"),
+      seasonal_period_limit = limit
+    )
+  }
+
+  for (periods in c("16", "17", "18", "12---6---17")) {
+    error <- tryCatch(validate(periods), error = identity)
+    expect_s3_class(error, "finnts_reason_proposal_invalid")
+    expect_identical(error$field, "seasonal_period")
+    expect_match(conditionMessage(error), "less than 16, half of the 32 periods", fixed = TRUE)
+  }
+  expect_s3_class(
+    tryCatch(validate("17", models_to_run = "tbats"), error = identity),
+    "finnts_reason_proposal_invalid"
+  )
+
+  expect_equal(validate("15")$seasonal_period, 15)
+  expect_equal(validate("12---6")$seasonal_period, c(12, 6))
+  expect_identical(validate("NULL")$seasonal_period, "NULL")
+  expect_equal(validate("17", limit = NULL)$seasonal_period, 17)
+})
+
+test_that("local system prompt states the seasonal-period limit", {
+  testthat::local_mocked_bindings(
+    load_eda_results = function(...) "No EDA needed for this test.",
+    get_foundation_model_suffix = function() "",
+    .package = "finnts"
+  )
+
+  prompt <- iterate_forecast_system_prompt(
+    agent_info = seasonal_limit_agent_info(),
+    combo = "combo-hash",
+    weighted_mape_goal = 0.05
+  )
+  expect_match(
+    prompt,
+    paste0(
+      "8-J.  Every seasonal period MUST be less than 16, half of the 32 periods ",
+      "models train on in the most recent validation split"
+    ),
+    fixed = TRUE
+  )
+
+  # without a history start date the rule is stated without numbers
+  general <- iterate_forecast_system_prompt(
+    agent_info = make_graceful_abort_agent_info(),
+    combo = "combo-hash",
+    weighted_mape_goal = 0.05
+  )
+  expect_match(general, "8-J.  Every seasonal period MUST be less than half of the periods", fixed = TRUE)
+})
+
+test_that("a seasonal period beyond the limit is re-proposed before submission", {
+  agent_info <- seasonal_limit_agent_info()
+  chat <- make_queued_fake_chat(c(
+    make_agent_response(seasonal_period = "17", models_to_run = "stlm-arima"),
+    make_agent_response(seasonal_period = "12---6", models_to_run = "stlm-arima")
+  ))
+  agent_info$llm <- chat
+
+  testthat::local_mocked_bindings(
+    get_foundation_model_suffix = function() "",
+    wait_before_retry = function(...) invisible(NULL),
+    .package = "finnts"
+  )
+
+  context <- list(
+    args = list(
+      agent_info = agent_info,
+      combo = "combo-hash",
+      weighted_mape_goal = 0.05,
+      last_error = NULL,
+      previous_run_results = minimal_reason_history(),
+      total_runs = 1L
+    ),
+    results = list(),
+    attempts = list()
+  )
+  result <- execute_node(
+    list(fn = "reason_inputs", max_retry = 3, retry_mode = "plain"),
+    context,
+    chat
+  )
+
+  expect_true(result$ok)
+  expect_identical(chat$call_count, 2L)
+  expect_match(
+    chat$prompts[[2]],
+    "Invalid proposed seasonal_period: Every seasonal period MUST be less than 16",
+    fixed = TRUE
+  )
+  expect_equal(result$ctx$results$reason_inputs$seasonal_period, c(12, 6))
+})
+
 test_that("global forecast approaches follow outer optimization scope", {
   agent_info <- make_graceful_abort_agent_info()
 

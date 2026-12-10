@@ -27,7 +27,8 @@
 \item{cost}{A positive number for the cost of predicting
 a sample within or on the wrong side of the margin.}
 
-\item{degree}{A positive number for polynomial degree.}
+\item{degree}{A positive whole number for polynomial degree. Fractional
+values are truncated, as kernlab does when training.}
 
 \item{scale_factor}{A positive number for the polynomial
 scaling factor.}

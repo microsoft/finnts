@@ -302,6 +302,20 @@ test_that("custom candidates are mandatory without constraining built-in preproc
   expect_true(result$clean_missing_values)
 })
 
+test_that("custom Agent proposals apply the seasonal-period limit", {
+  fixture <- agent_custom_fixture()
+  contract <- resolve_agent_custom_models(fixture$info, c("business_mean", "stlm-arima"),
+    list(business_mean = fixture$model))
+  proposal <- agent_custom_proposal(models_to_run = "stlm-arima", seasonal_period = "17")
+
+  expect_equal(validate_agent_custom_proposal(proposal, contract, "combo-hash")$seasonal_period, 17)
+  expect_error(
+    validate_agent_custom_proposal(proposal, contract, "combo-hash", seasonal_period_limit = 32L),
+    "less than 16, half of the 32 periods",
+    class = "finnts_reason_proposal_invalid"
+  )
+})
+
 test_that("custom Agent recipes add C1 only for selected custom models and survive submission", {
   fixture <- agent_custom_fixture(predictors = "Driver")
   contract <- resolve_agent_custom_models(fixture$info, c("business_mean", "arima"), list(business_mean = fixture$model))

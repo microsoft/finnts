@@ -3438,7 +3438,9 @@ update_model_execution <- function(expression, model, recoverable) {
 #' Recoverable built-in execution errors retain a typed cause for default recovery;
 #' custom source, provider, configuration and artifact errors remain hard.
 #' A built-in model that fails on every back-test split raises tune's first error
-#' note, untyped as before, instead of a missing `.pred` column error.
+#' note, untyped as before, instead of a missing `.pred` column error. One that
+#' fails only the future-forecast split stops with "model is missing future
+#' forecast" followed by that split's error note (`missing_future_forecast_message()`).
 #' Retuning a built-in model without hyperparameters only checks, through
 #' `check_untuned_validation()`, that it fits a validation split. Tuning and
 #' back-test fits compute RMSE only and skip multistep xgboost's training-set
@@ -3852,13 +3854,7 @@ fit_models <- function(run_info,
     # refit on all train test splits
     set.seed(seed)
 
-    refit_tbl <- if (is_custom) {
-      custom_run_fit_resamples(finalized_workflow, prep_data,
-        create_splits(prep_data, model_train_test_tbl),
-        tune::control_resamples(allow_par = inner_parallel, save_pred = TRUE,
-          pkgs = c(inner_packages, "finnts"), parallel_over = "everything")) %>%
-        base::suppressMessages() %>% base::suppressWarnings()
-    } else update_model_execution(tune::fit_resamples(
+    refit_resamples <- if (is_custom) NULL else update_model_execution(tune::fit_resamples(
       object = discarded_fit_workflow(finalized_workflow),
       resamples = create_splits(prep_data, model_train_test_tbl),
       metrics = model_tuning_metrics(),
@@ -3870,10 +3866,19 @@ fit_models <- function(run_info,
       )
     ), model, recoverable) %>%
       base::suppressMessages() %>%
-      base::suppressWarnings() %>%
+      base::suppressWarnings()
+
+    refit_tbl <- if (is_custom) {
+      custom_run_fit_resamples(finalized_workflow, prep_data,
+        create_splits(prep_data, model_train_test_tbl),
+        tune::control_resamples(allow_par = inner_parallel, save_pred = TRUE,
+          pkgs = c(inner_packages, "finnts"), parallel_over = "everything")) %>%
+        base::suppressMessages() %>% base::suppressWarnings()
+    } else {
       # outside update_model_execution(), so a model that failed every split
       # keeps its untyped error flow; only the message names the cause
-      collect_resample_predictions(model)
+      collect_resample_predictions(refit_resamples, model)
+    }
 
     if (is_custom) custom_run_check_predictions(refit_tbl, prep_data, create_splits(prep_data, model_train_test_tbl))
 
@@ -3900,8 +3905,9 @@ fit_models <- function(run_info,
 
     # check for future forecast
     if (as.numeric(min(unique(final_fcst$Train_Test_ID))) != 1) {
-      stop("model is missing future forecast")
+      stop(missing_future_forecast_message(refit_resamples))
     }
+    rm(refit_resamples)
 
     # undo differencing transformation
     if (transformed_recipe && isTRUE(prev_run_log_tbl$stationary) & model %in% list_multivariate_models() & !(model %in% list_foundation_models())) {

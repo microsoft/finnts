@@ -25,7 +25,8 @@ svm_poly_multistep_fit_impl(
 \item{C}{A positive number for the cost of predicting
 a sample within or on the wrong side of the margin.}
 
-\item{degree}{A positive number for polynomial degree.}
+\item{degree}{A positive whole number for polynomial degree. Fractional
+values are truncated.}
 
 \item{scale}{A positive number for the polynomial
 scaling factor.}
@@ -42,6 +43,10 @@ insensitive loss function}
 \item{selected_features}{selected features}
 }
 \description{
-Bridge SVM-POLY Multistep Modeling function
+Fits one kernlab polynomial SVM per lag submodel. \code{degree} is truncated to
+a whole number first: kernlab trains with the truncated degree but would
+predict with a fractional one, and a fractional power of a negative kernel
+base is NaN. Saved hyperparameter grids and fits from earlier versions can
+hold fractional degrees.
 }
 \keyword{internal}
