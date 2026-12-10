@@ -60,18 +60,36 @@ reuse_global_data <- function(ids = c("A", "B", "C")) {
   }))
 }
 
+# Four monthly series crossing two segments with two products, for a grouped
+# hierarchy. Returns Segment, Product, Date and value.
+reuse_hierarchy_data <- function() {
+  grid <- tidyr::expand_grid(Segment = c("Commercial", "Consumer"), Product = c("Office", "Xbox"))
+  dplyr::bind_rows(lapply(seq_len(nrow(grid)), function(index) {
+    data <- reuse_series(periods = 30)
+    data$value <- data$value * (1 + index / 4) + index * seq_len(nrow(data))
+    data.frame(Segment = grid$Segment[[index]], Product = grid$Product[[index]], Date = data$Date,
+      value = data$value)
+  }))
+}
+
 # Prepare, train and finalize one global Agent-style iteration over several
 # series, as submit_fcst_run() does for the global search: global models
 # only, trained once on every series. `reuse` is the in-memory plan
 # train_models() gets; other arguments are the iteration's settings.
+# `forecast_approach = "grouped_hierarchy"` trains on the hierarchy nodes of
+# reuse_hierarchy_data() and reconciles them in final_models().
 # Returns the run info.
 reuse_global_iteration <- function(path, n, models = "xgboost", ids = c("A", "B", "C"), lag_periods = NULL,
-                                   seasonal_period = NULL, stationary = FALSE, reuse = NULL) {
+                                   seasonal_period = NULL, stationary = FALSE, reuse = NULL,
+                                   forecast_approach = "bottoms_up") {
   info <- set_run_info(project_name = paste0("reuse_", hash_data("all")), run_name = reuse_global_run_name(n),
     path = path, data_output = "csv", object_output = "rds", add_unique_id = FALSE)
-  prep_data(info, reuse_global_data(ids), combo_variables = "id", target_variable = "value", date_type = "month",
-    forecast_horizon = 3, recipes_to_run = "R1", lag_periods = lag_periods, multistep_horizon = FALSE,
-    stationary = stationary, clean_missing_values = FALSE, clean_outliers = FALSE)
+  hierarchy <- forecast_approach != "bottoms_up"
+  prep_data(info, if (hierarchy) reuse_hierarchy_data() else reuse_global_data(ids),
+    combo_variables = if (hierarchy) c("Segment", "Product") else "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 3, recipes_to_run = "R1", lag_periods = lag_periods,
+    multistep_horizon = FALSE, stationary = stationary, clean_missing_values = FALSE, clean_outliers = FALSE,
+    forecast_approach = forecast_approach)
   prep_models(info, models_to_run = models, run_ensemble_models = FALSE, back_test_scenarios = 2,
     back_test_spacing = 1, num_hyperparameters = 1, seasonal_period = seasonal_period)
   info$model_reuse <- reuse

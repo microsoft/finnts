@@ -79,6 +79,8 @@ test_that("each setting change reuses exactly the models it doesn't affect", {
   expect_identical(reused(list(feature_selection = TRUE)), c("arima", "tbats", "chronos2"))
   expect_identical(reused(list(external_regressors = "x1")), c("arima", "tbats"))
   expect_identical(reused(list(clean_outliers = TRUE)), character())
+  # hierarchy nodes are different training series, so no model carries over
+  expect_identical(reused(list(forecast_approach = "grouped_hierarchy")), character())
   expect_identical(reused(list(seed = 7)), character())
   expect_identical(reused(list(fiscal_year_start = 7)), character())
   # adding R2 changes which recipe plans the back-test splits only when R1 is absent
