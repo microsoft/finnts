@@ -325,6 +325,12 @@ translate.svm_poly_multistep <- function(x, engine = x$engine, ...) {
 #' @param forecast_horizon forecast horizon
 #' @param selected_features selected features
 #'
+#' @return A modeltime bridge of class `svm_poly_multistep_fit_impl`: `models`
+#'   holds one fitted parsnip kernlab model per lag submodel, named
+#'   `model_lag_<lag>`; `data` holds the training index with `.actual`,
+#'   `.fitted` (the mean of the submodels' fitted values) and `.residuals`; and
+#'   `extras$xreg_recipe` is the prepared recipe used to bake new predictors.
+#'
 #' @keywords internal
 #' @importFrom stats frequency
 #' @export

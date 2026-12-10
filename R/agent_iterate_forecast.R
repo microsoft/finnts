@@ -388,6 +388,10 @@ iterate_forecast <- function(agent_info,
     # series optimized one after another in this process share one inner pool
     local_inner_pool(inner_parallel && is.null(parallel_processing))
 
+    # every series shares one split plan, so plan it once for the run's
+    # seasonal-period limit rather than in every series' prompts and retries
+    agent_info <- cache_seasonal_period_limit(agent_info)
+
     local_models <- run_agent_local_series(
       agent_info_lean = agent_custom_worker_info(agent_info, keep_llm = TRUE),
       local_combo_list = local_combo_list,
@@ -1395,7 +1399,10 @@ save_best_agent_run <- function(agent_info) {
 #' @details Custom contracts constrain mode/representation and preserve existing
 #'   session isolation. Workers receive names and identity references, then load
 #'   the authoritative version-owned enrollment before reasoning. They never
-#'   fall through to an unselected local pool.
+#'   fall through to an unselected local pool. A local workflow stores the run's
+#'   seasonal-period limit on its in-memory `agent_info` when the caller has
+#'   not ([cache_seasonal_period_limit()]), so its prompt and reasoning
+#'   attempts plan the run's splits at most once.
 #'
 #' @return A list containing the results of the workflow.
 #' @noRd
@@ -1422,6 +1429,8 @@ fcst_agent_workflow <- function(agent_info,
   } else {
     "bottoms_up"
   }
+  # local prompts and every reasoning attempt reuse one seasonal-period limit
+  if (!is.null(combo)) agent_info <- cache_seasonal_period_limit(agent_info)
 
   # create one fresh session for this series and all of its iterations
   agent_info$llm <- new_llm_session(agent_info$llm)
@@ -2452,6 +2461,44 @@ agent_seasonal_period_limit <- function(agent_info) {
   }, error = function(error) NULL)
 }
 
+#' Seasonal-period limit for one Agent run, computed at most once
+#'
+#' [agent_seasonal_period_limit()] rebuilds the run's whole train/test split
+#' plan, which takes seconds on monthly data and up to minutes on long daily
+#' histories, and every series of a run has the same limit. [iterate_forecast()]
+#' computes it once before dispatching series and [fcst_agent_workflow()] once
+#' per series when it is missing, storing it in memory only as
+#' `agent_info$seasonal_period_limit`. Prompts and every reasoning attempt read
+#' it through this function.
+#'
+#' @param agent_info Agent metadata, optionally holding
+#'   `seasonal_period_limit` (a whole number, or `NA` when unknown).
+#'
+#' @return The stored limit, NULL when the stored value is `NA`, or
+#'   [agent_seasonal_period_limit()] computed now when none is stored. Reads
+#'   and writes no storage.
+#' @noRd
+resolve_seasonal_period_limit <- function(agent_info) {
+  if (!"seasonal_period_limit" %in% names(agent_info)) {
+    return(agent_seasonal_period_limit(agent_info))
+  }
+  limit <- agent_info[["seasonal_period_limit"]]
+  if (length(limit) != 1L || is.na(limit)) NULL else limit
+}
+
+#' Store the seasonal-period limit on Agent metadata
+#'
+#' @param agent_info Agent metadata.
+#'
+#' @return `agent_info` with `seasonal_period_limit` set to the value from
+#'   [resolve_seasonal_period_limit()], or `NA` when unknown, so later calls
+#'   reuse it instead of planning splits again. In memory only.
+#' @noRd
+cache_seasonal_period_limit <- function(agent_info) {
+  agent_info[["seasonal_period_limit"]] <- resolve_seasonal_period_limit(agent_info) %||% NA_integer_
+  agent_info
+}
+
 #' Describe the seasonal-period limit
 #'
 #' Shared by the reasoning prompts and the invalid-proposal message so the LLM
@@ -2486,8 +2533,9 @@ seasonal_period_limit_rule <- function(periods) {
 #' @details Active custom contracts require complete proposals before legacy
 #'   defaults or coercion. Retry history and setting-change budgets are unchanged.
 #'   Local proposals' seasonal periods must be less than half of the training
-#'   periods from [agent_seasonal_period_limit()], computed once per call;
-#'   longer ones are invalid proposals, retried like any other.
+#'   periods from [resolve_seasonal_period_limit()], reused across calls when
+#'   the workflow stored it; longer ones are invalid proposals, retried like
+#'   any other.
 #'
 #' @return A list containing the LLM response and the parsed JSON object.
 #' @noRd
@@ -2637,7 +2685,7 @@ reason_inputs <- function(agent_info,
   }
 
   # force specific inputs if single time series
-  seasonal_period_limit <- if (!is.null(combo)) agent_seasonal_period_limit(agent_info) else NULL
+  seasonal_period_limit <- if (!is.null(combo)) resolve_seasonal_period_limit(agent_info) else NULL
   if (!is.null(agent_info$custom_agent_contract)) {
     input_list <- validate_agent_custom_proposal(input_list, agent_info$custom_agent_contract, combo,
       agent_info$custom_foundation_suffix %||% "", seasonal_period_limit = seasonal_period_limit)
@@ -5068,7 +5116,7 @@ iterate_forecast_system_prompt <- function(agent_info,
       rolling_default = rolling_default,
       recipe_default = recipe_default,
       seasonal_period_default = seasonal_period_default,
-      seasonal_limit_rule = seasonal_period_limit_rule(agent_seasonal_period_limit(agent_info)),
+      seasonal_limit_rule = seasonal_period_limit_rule(resolve_seasonal_period_limit(agent_info)),
       agent_version = agent_info$agent_version,
       models_rule_10a = models_rule_10a,
       models_rule_10b = models_rule_10b,

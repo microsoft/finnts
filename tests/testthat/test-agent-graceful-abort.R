@@ -625,6 +625,57 @@ test_that("a seasonal period beyond the limit is re-proposed before submission",
   expect_equal(result$ctx$results$reason_inputs$seasonal_period, c(12, 6))
 })
 
+test_that("a local workflow plans the seasonal-period limit once for its prompt and retries", {
+  plan <- plan_train_test_splits
+  calls <- new.env(parent = emptyenv())
+  calls$plan <- 0L
+  calls$finalize <- NULL
+  testthat::local_mocked_bindings(
+    plan_train_test_splits = function(...) {
+      calls$plan <- calls$plan + 1L
+      plan(...)
+    },
+    new_llm_session = function(llm) llm,
+    load_eda_results = function(...) "No EDA needed for this test.",
+    get_foundation_model_suffix = function() "",
+    wait_before_retry = function(...) invisible(NULL),
+    submit_fcst_run = function(...) stop("invalid proposals must not be submitted"),
+    finalize_run = function(...) {
+      calls$finalize <- list(...)
+      "finalized"
+    },
+    .package = "finnts"
+  )
+  # Run one local workflow whose every proposal exceeds the limit.
+  # Input: Agent metadata. Returns the fake chat after the workflow ends.
+  run_local <- function(agent_info) {
+    chat <- make_queued_fake_chat(rep(
+      make_agent_response(seasonal_period = "17", models_to_run = "stlm-arima"), 4
+    ))
+    agent_info$llm <- chat
+    fcst_agent_workflow(
+      agent_info = agent_info, combo = "combo-hash", weighted_mape_goal = 0.05,
+      parallel_processing = NULL, inner_parallel = FALSE, num_cores = 1, max_iter = 2,
+      seed = 123, previous_run_results = minimal_reason_history()
+    )
+    chat
+  }
+
+  chat <- run_local(seasonal_limit_agent_info())
+  expect_identical(chat$call_count, 4L)
+  expect_identical(calls$plan, 1L)
+  expect_match(chat$system_prompt, "MUST be less than 16, half of the 32 periods", fixed = TRUE)
+  expect_match(chat$prompts[[4]], "Every seasonal period MUST be less than 16", fixed = TRUE)
+  expect_identical(calls$finalize$completion_reason, "reasoning_exhausted")
+
+  # a limit the caller already stored is reused without planning again
+  calls$plan <- 0L
+  stored <- seasonal_limit_agent_info()
+  stored$seasonal_period_limit <- 32L
+  run_local(stored)
+  expect_identical(calls$plan, 0L)
+})
+
 test_that("global forecast approaches follow outer optimization scope", {
   agent_info <- make_graceful_abort_agent_info()
 

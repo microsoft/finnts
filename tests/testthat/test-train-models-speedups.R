@@ -210,6 +210,58 @@ test_that("a refit without a future forecast names the future split's error", {
   expect_identical(missing_future_forecast_message(NULL), "model is missing future forecast")
 })
 
+test_that("ensembles record why every ensemble model failed", {
+  skip_on_cran()
+  skip_if_not_installed("glmnet")
+  set.seed(7)
+  index <- seq_len(48)
+  info <- set_run_info(
+    project_name = "ensemble-failures", run_name = "test", path = withr::local_tempdir(),
+    data_output = "csv", object_output = "rds", add_unique_id = FALSE
+  )
+  prep_data(info,
+    data.frame(
+      Date = seq(as.Date("2018-01-01"), by = "month", length.out = 48), id = "A",
+      value = 100 + 2 * index + stats::rnorm(48, sd = 4)
+    ),
+    combo_variables = "id", target_variable = "value", date_type = "month",
+    forecast_horizon = 2, recipes_to_run = "R1", stationary = FALSE, box_cox = FALSE,
+    clean_missing_values = FALSE, clean_outliers = FALSE
+  )
+  prep_models(info,
+    models_to_run = c("meanf", "glmnet"), run_ensemble_models = TRUE,
+    back_test_scenarios = 3, num_hyperparameters = 1, pca = FALSE
+  )
+  train_models(info, run_global_models = FALSE, negative_forecast = TRUE)
+
+  # every ensemble model fails to tune; the series' error is removed by the
+  # per-series loop, so capture the failures the message is built from
+  message_from <- all_models_failed_message
+  captured <- new.env(parent = emptyenv())
+  testthat::local_mocked_bindings(
+    all_models_failed_message = function(failures) {
+      captured$failures <- failures
+      message_from(failures)
+    },
+    .package = "finnts"
+  )
+  testthat::local_mocked_bindings(
+    tune_grid = function(...) stop("synthetic ensemble tuning failure"),
+    .package = "tune"
+  )
+
+  expect_message(ensemble_models(info), "Not all time series were completed")
+  # only ensemble models named in models_to_run are trained
+  expect_identical(captured$failures, "glmnet (ensemble): synthetic ensemble tuning failure")
+  two <- c(captured$failures, "xgboost (ensemble): another failure")
+  expect_identical(
+    message_from(two),
+    paste0("All models failed to train:\n- ", two[[1]], "\n- ", two[[2]])
+  )
+  expect_identical(message_from(character()), "All models failed to train")
+  expect_length(list.files(fs::path(info$path, "forecasts"), pattern = "ensemble_models"), 0L)
+})
+
 test_that("only multistep xgboost workflows are marked as discarded fits", {
   data <- tibble::tibble(
     Date = seq(as.Date("2020-01-01"), by = "month", length.out = 12),

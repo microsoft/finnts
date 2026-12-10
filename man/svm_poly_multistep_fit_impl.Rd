@@ -42,6 +42,13 @@ insensitive loss function}
 
 \item{selected_features}{selected features}
 }
+\value{
+A modeltime bridge of class \code{svm_poly_multistep_fit_impl}: \code{models}
+holds one fitted parsnip kernlab model per lag submodel, named
+\verb{model_lag_<lag>}; \code{data} holds the training index with \code{.actual},
+\code{.fitted} (the mean of the submodels' fitted values) and \code{.residuals}; and
+\code{extras$xreg_recipe} is the prepared recipe used to bake new predictors.
+}
 \description{
 Fits one kernlab polynomial SVM per lag submodel. \code{degree} is truncated to
 a whole number first: kernlab trains with the truncated degree but would
