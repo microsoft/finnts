@@ -1541,6 +1541,25 @@ local({
     identical(with_chat$missing_agent, character()))
 })
 
+# Run check_env.R as if R were r_version and no packages were installed, so the
+# check never touches finnts. Returns the script's finn_result() list.
+run_check_env_on_r <- function(r_version) {
+  env <- load_functions("check_env.R", common)
+  env$getRversion <- function() package_version(r_version)
+  env$requireNamespace <- function(...) FALSE
+  env$finn_system_resources <- function(...) list()
+  env$finn_update_check_enabled <- function(...) FALSE
+  env$finn_main <- function(fn) fn(list())
+  eval(tail(as.list(parse(file.path(scripts_dir, "check_env.R"))), 1)[[1]], env)
+}
+old_r <- run_check_env_on_r("4.2.3")
+check("environment check blocks R older than 4.3 before installing packages",
+  !isTRUE(old_r$ok) && identical(old_r$status, "blocked") && grepl("R 4.3", old_r$message, fixed = TRUE) &&
+    identical(old_r$data$r_ok, FALSE))
+minimum_r <- run_check_env_on_r("4.3.0")
+check("environment check accepts R 4.3 and moves on to package checks",
+  identical(minimum_r$status, "needs_install") && isTRUE(minimum_r$data$r_ok))
+
 if (requireNamespace("finnts", quietly = TRUE)) {
   readiness_env <- load_functions("check_env.R", common)
   fake_namespace <- new.env(parent = emptyenv())

@@ -63,11 +63,10 @@ jobs:
           - {os: ubuntu-22.04,   r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-22.04,   r: 'release'}
           - {os: ubuntu-22.04,   r: 'oldrel-1'}
-          # Boruta 10 imports fru, whose native code requires R 4.5.
+          # Boruta 10 imports fru, whose native code requires R 4.5, and current gsl requires R 4.5.
           - {os: ubuntu-22.04,   r: 'oldrel-2', extra-packages: 'gsl@2.1-8, Boruta@9.0.0'}
-          # seriation 1.6.0, which corrr imports, requires R 4.3. pak installs the suggested
-          # packages of pinned seriation 1.5.8; those finnts doesn't use are ignored.
-          - {os: ubuntu-22.04,   r: '4.1', extra-packages: 'gsl@2.1-8, Boruta@9.0.0, arrow@23.0.1.2, xgboost@1.7.11.1, duckdb@1.5.2, seriation@1.5.8, dbscan=?ignore, DendSer=?ignore, dendextend=?ignore, GA=?ignore, keras=?ignore, Rtsne=?ignore, smacof=?ignore, tensorflow=?ignore, umap=?ignore'}
+          # Oldest supported R (DESCRIPTION Depends): modeltime imports xgboost 3.x, which requires R 4.3.
+          - {os: ubuntu-22.04,   r: '4.3', extra-packages: 'gsl@2.1-8, Boruta@9.0.0'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -94,10 +93,12 @@ jobs:
           use-public-rspm: true
           extra-repositories: https://bgreenwell.r-universe.dev
           
+      # Linux builds hts 6.0.3 from source, and it no longer compiles against RcppEigen 0.5 (Eigen 5).
+      # Keep RcppEigen 0.3.4.0.2 until a newer hts is on CRAN or finnts no longer imports hts.
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         if: runner.os != 'macOS'
         with:
-          extra-packages: any::rcmdcheck, vip=?ignore-before-r=4.1.0, ranger=?ignore-before-r=4.1.0, Boruta=?ignore-before-r=4.1.0, corrr=?ignore-before-r=4.1.0, ${{ matrix.config.extra-packages }}
+          extra-packages: any::rcmdcheck, ${{ runner.os == 'Linux' && 'RcppEigen@0.3.4.0.2, ' || '' }}${{ matrix.config.extra-packages }}
           needs: check
 
       - name: Install macOS dependencies with native R
@@ -185,10 +186,12 @@ jobs:
           r-version: 'release'
           use-public-rspm: true
 
+      # No package cache: cached jobs can hide fresh-install failures, so this job catches them first.
+      # The RcppEigen pin matches the R-CMD-check job's hts workaround.
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           cache: false
-          extra-packages: any::rcmdcheck, vip=?ignore, Boruta=?ignore, corrr=?ignore, ranger=?ignore
+          extra-packages: any::rcmdcheck, RcppEigen@0.3.4.0.2, vip=?ignore, Boruta=?ignore, corrr=?ignore, ranger=?ignore
           needs: check
 
       - name: Verify feature-selection packages are unavailable
