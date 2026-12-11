@@ -4124,8 +4124,12 @@ finalize_agent_best_run_record <- function(item) {
 #'   so the best-run comparison can include the current run.
 #' @param run_log_paths The workflow's run logs from [agent_run_log_paths()],
 #'   read by exact path instead of listing the logs folder. `NULL` (the
-#'   default) lists them with [get_run_info()]. Both read the same files the
-#'   same way, so the result is the same.
+#'   default) lists them as [get_run_info()] does. Both read the same files the
+#'   same way, so the result is the same. Column types are guessed from every
+#'   row: a series can log hundreds of iterations, and a rarely used setting
+#'   value outside a sample would read as missing, which would mislead the
+#'   reasoning history and could make two iterations' reuse keys match (see
+#'   [agent_reuse_key()]).
 #'
 #' @return A tibble containing the previous run results or a message indicating no previous runs.
 #'   Active custom histories require the same parent identity for current rows;
@@ -4170,18 +4174,20 @@ load_run_results <- function(agent_info,
   )
 
   previous_runs <- if (is.null(run_log_paths)) {
-    get_run_info(
+    get_run_info_impl(
       project_name = project_name,
       run_name = NULL,
       storage_object = agent_info$project_info$storage_object,
-      path = agent_info$project_info$path
+      path = agent_info$project_info$path,
+      guess_max = Inf
     )
   } else {
     read_file(
       list(storage_object = NULL, path = agent_info$project_info$path),
       file_list = run_log_paths,
       return_type = "df",
-      allow_missing = TRUE
+      allow_missing = TRUE,
+      guess_max = Inf
     )
   }
   if (!"selection_status" %in% names(previous_runs)) previous_runs$selection_status <- NA_character_

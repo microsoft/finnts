@@ -125,7 +125,7 @@ test_that("run history compares recorded accuracy without restoring forecasts", 
     selection_status = c("evaluated", "evaluated", "partial", "evaluated")
   )
   local_mocked_bindings(
-    get_run_info = function(...) { reads <<- reads + 1L; logs },
+    get_run_info_impl = function(...) { reads <<- reads + 1L; logs },
     agent_selection_pool = function(...) stop("history must not restore old forecast assessments"),
     assess_agent_run = function(...) stop("history must use its recorded accuracy"),
     read_series_history = function(...) stop("history must not reload prepared recipes")
@@ -259,7 +259,7 @@ test_that("global iteration promotion never mixes per-series winners", {
     )
     local_mocked_bindings(
       list_files = function(...) stop("global promotion must not enumerate artifacts"),
-      get_run_info = function(...) stop("global promotion must not rescan run history"),
+      get_run_info_impl = function(...) stop("global promotion must not rescan run history"),
       forecast_path_risk = function(...) stop("global promotion must not reassess future paths")
     )
     log_best_run(fixture$agent, fixture$info, 0.1, check_best_run = FALSE)
@@ -675,7 +675,7 @@ test_that("global promotion uses the workflow's existing iteration history", {
     reason_inputs = function(...) list(models_to_run = "meanf"),
     submit_fcst_run = function(...) later,
     get_fcst_output = function(run_info) make_agent_metric_forecasts(run_info$forecast_selection),
-    get_run_info = function(...) stop("promotion must reuse the loaded iteration history"),
+    get_run_info_impl = function(...) stop("promotion must reuse the loaded iteration history"),
     list_files = function(...) stop("promotion must not enumerate artifacts"),
     finalize_run = function(...) "finalized"
   )

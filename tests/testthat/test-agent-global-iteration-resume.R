@@ -183,6 +183,35 @@ test_that("project calendar changes under a resumed Agent version stop iteration
   expect_true(check_agent_project_settings(changed, history))
 })
 
+test_that("global and local searches check project settings before iterating", {
+  agent <- make_global_resume_run_agent(withr::local_tempdir())
+  agent$global_forecast_approaches <- "bottoms_up"
+  agent$project_info$fiscal_year_start <- 7
+  history <- tibble::tibble(agent_version = 2)
+  attr(history, "run_logs") <- tibble::tibble(agent_version = 2, date_type = "month", fiscal_year_start = 1)
+  local_mocked_bindings(
+    agent_run_log_paths = function(...) character(),
+    load_run_results = function(...) history,
+    fcst_agent_workflow = function(...) stop("iterations must not start"),
+    agent_local_series_done = function(...) FALSE
+  )
+
+  expect_error(agent_local_series_task("A", list(agent_info_lean = agent, max_iter = 2,
+    weighted_mape_goal = 0.01, inner_parallel = FALSE, num_cores = 1, seed = 123, task_cores = 1)),
+  "fiscal_year_start \\(1 -> 7\\)")
+
+  local_mocked_bindings(
+    check_agent_info = function(...) invisible(NULL),
+    get_eda_data = function(...) tibble::tibble(Combo = "All", Analysis_Type = "Hierarchy",
+      Metric = "hierarchy_type", Value = "none"),
+    list_files = function(...) "input.csv",
+    read_file = function(...) data.frame(Combo = c("A", "B")),
+    load_best_agent_run = function(...) data.frame()
+  )
+  expect_error(iterate_forecast(agent, max_iter = 2, weighted_mape_goal = 0.01, num_cores = 1),
+    "fiscal_year_start \\(1 -> 7\\)")
+})
+
 test_that("a resumed run's settings are rebuilt in their logged order and checked again", {
   agent <- make_global_resume_run_agent(withr::local_tempdir())
   agent$global_forecast_approaches <- "bottoms_up"

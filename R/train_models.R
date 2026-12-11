@@ -684,7 +684,8 @@ train_models <- function(run_info,
         if (!is.null(reused)) {
           reused_fcst <- agent_reuse_forecast_tbl(reused$rows, prep_data,
             data_prep_recipe != "C1" && stationary && model %in% multivariate_model_list &&
-              !(model %in% foundation_model_list))
+              !(model %in% foundation_model_list),
+            typeof(model_hyperparameter_tbl$Hyperparameter_Combo))
           return(tibble::tibble(
             Combo_ID = if (identical(task_type, "global")) "All-Data" else unique(reused_fcst$Combo),
             Model_Name = model,

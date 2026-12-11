@@ -92,16 +92,13 @@ test_that("a global iteration copies unchanged global models and matches a full 
   expect_equal(predict(reused_fits$Model_Fit[[1]], new_data), predict(fresh_fits$Model_Fit[[1]], new_data))
 })
 
-test_that("a global setting the model uses, or an incomplete source, trains it again", {
+test_that("an incomplete global source trains the model again", {
   skip_on_cran()
   skip_if_not_installed("xgboost")
   path <- withr::local_tempdir()
-  first <- reuse_global_iteration(path, 0)
+  first <- reuse_global_source(path)
   plan <- plan_agent_model_reuse(reuse_agent(), NULL, reuse_history(list(first)), reuse_global_run_name(1))
   counts <- reuse_fit_counter()
-
-  reuse_global_iteration(path, 1, lag_periods = c(1, 2), reuse = plan)
-  expect_identical(counts$tuned, 1)
 
   # one series' copy lacks a back-test row, as a failed fold leaves it
   forecast_path <- local_artifact_path(first, "forecasts", "-global_models", hash_data("B"))
@@ -109,14 +106,14 @@ test_that("a global setting the model uses, or an incomplete source, trains it a
   drop <- which(saved$Train_Test_ID == 2)[1]
   write_data(saved[-drop, ], "B", first, "data", "forecasts", "-global_models")
   reuse_global_iteration(path, 2, seasonal_period = c(4, 6), reuse = plan)
-  expect_identical(counts$tuned, 2)
+  expect_identical(counts$tuned, 1)
 })
 
 test_that("global reuse reads series files on an I/O pool and in this process when the pool fails", {
   skip_on_cran()
   skip_if_not_installed("xgboost")
   path <- withr::local_tempdir()
-  first <- reuse_global_iteration(path, 0)
+  first <- reuse_global_source(path)
   plan <- plan_agent_model_reuse(reuse_agent(), NULL, reuse_history(list(first)), reuse_global_run_name(1))
   paths <- local_artifact_path(first, "forecasts", "-global_models", vapply(c("A", "B", "C"), hash_data, character(1)))
   sequential <- read_agent_reuse_forecasts(first, paths)

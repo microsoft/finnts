@@ -29,7 +29,7 @@ test_that("run history retains the original near-best model-pool signal", {
     )
     reads <- 0L
     local_mocked_bindings(
-      get_run_info = function(...) { reads <<- reads + 1L; logs },
+      get_run_info_impl = function(...) { reads <<- reads + 1L; logs },
       assess_agent_run = function(...) stop("iteration ranking must not restore forecasts"),
       read_series_history = function(...) stop("iteration ranking must not reload prepared history")
     )
@@ -55,7 +55,7 @@ test_that("near-best ranking excludes other versions and incomplete iterations",
     model_avg_wmape = c(0.2, 0.18, 0.01, 0.001, 0.15),
     selection_status = c("evaluated", "evaluated", "rejected", "evaluated", "partial")
   )
-  local_mocked_bindings(get_run_info = function(...) logs)
+  local_mocked_bindings(get_run_info_impl = function(...) logs)
   agent <- list(agent_version = 1, forecast_approach = "bottoms_up",
     project_info = list(project_name = "project", path = tempdir()))
 

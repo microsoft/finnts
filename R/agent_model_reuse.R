@@ -557,12 +557,16 @@ read_agent_reuse_models <- function(run_info, combo_hash, matches, model_recipe_
 #'   model's forecasts (stationary multivariate, non-foundation models).
 #'   Custom models train on `C1`, which is never undifferenced, so they use
 #'   the ordinary order.
+#' @param hyperparameter_type Type of the run's `Hyperparameter_Combo` grid
+#'   index (`typeof()`), which fresh training gives `Hyperparameter_ID`:
+#'   `"integer"` when every model in the run is tuned, else `"double"`. A
+#'   source with different models may have saved the other type in parquet.
 #'
 #' @return Tibble with the `Forecast_Tbl` columns of a freshly trained model:
 #'   `Forecast`, `Train_Test_ID`, `Target`, `Combo`, `Date`,
 #'   `Hyperparameter_ID`, in that path's order. No I/O.
 #' @noRd
-agent_reuse_forecast_tbl <- function(rows, prep_data, undifferenced) {
+agent_reuse_forecast_tbl <- function(rows, prep_data, undifferenced, hyperparameter_type = "double") {
   columns <- if (undifferenced) {
     c("Train_Test_ID", "Combo", "Date", "Hyperparameter_ID", "Forecast", "Target")
   } else {
@@ -574,6 +578,11 @@ agent_reuse_forecast_tbl <- function(rows, prep_data, undifferenced) {
   rows$Train_Test_ID <- as.numeric(rows$Train_Test_ID)
   rows$Forecast <- as.numeric(rows$Forecast)
   rows$Target <- as.numeric(rows$Target)
+  rows$Hyperparameter_ID <- if (identical(hyperparameter_type, "integer")) {
+    as.integer(rows$Hyperparameter_ID)
+  } else {
+    as.numeric(rows$Hyperparameter_ID)
+  }
   series_order <- match(as.character(rows$Combo), unique(as.character(prep_data$Combo)))
   rows <- rows[order(rows$Train_Test_ID, series_order, rows$Date), , drop = FALSE]
   rows[, columns]

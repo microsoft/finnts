@@ -262,6 +262,7 @@
   - A new version also skips run IDs whose run log exists, even when saved versions can't be listed.
 - The custom-model Agent prompt now says `clean_missing_values` changes custom models' C1 inputs; it said no preprocessing did.
 - Resuming an Agent version after the project's calendar or weekly settings changed now stops with guidance.
+- Agent run histories now read rarely used settings, such as uncommon lag lists, correctly when a series has many iterations.
 - `iterate_forecast()` no longer resumes an interrupted forecast update's global run as one of its iterations.
 - Spark finalization of hierarchical weekly Agent runs no longer copies the input data into every task.
 - Agent searches and forecast updates on numeric-looking series names, such as "123" or "007", no longer fail in CSV projects.
@@ -275,6 +276,7 @@
   -   Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.
   -   Upgrade Spark cluster libraries to these versions before installing this finnts version.
 -   Custom models may declare `future`, `future.apply` and `parallelly`, but no longer `plyr` or `gtools`; re-register any that did.
+-   `get_forecast_data()` and `get_prepped_data()` now return `Combo` as text in CSV projects with numeric-looking series names.
 
 # finnts 0.7.0
 

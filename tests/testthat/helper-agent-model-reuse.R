@@ -99,6 +99,24 @@ reuse_global_iteration <- function(path, n, models = "xgboost", ids = c("A", "B"
   info
 }
 
+# Global iteration 0 with default settings, trained once per R process and
+# copied (every artifact folder) into `path` for each test that needs it as a
+# reuse source; tests may then edit their copy. Returns run info pointing there.
+reuse_global_source <- local({
+  cache <- new.env(parent = emptyenv())
+  function(path) {
+    if (is.null(cache$info)) {
+      cache$info <- reuse_global_iteration(withr::local_tempdir(.local_envir = cache), 0)
+    }
+    info <- cache$info
+    info$path <- path
+    for (folder in fs::dir_ls(cache$info$path, type = "directory")) {
+      fs::dir_copy(folder, fs::path(path, fs::path_file(folder)))
+    }
+    info
+  }
+})
+
 # Agent info and recorded history whose run logs are the given iterations'.
 reuse_history <- function(infos, version = 1) {
   logs <- dplyr::bind_rows(lapply(infos, function(info) {

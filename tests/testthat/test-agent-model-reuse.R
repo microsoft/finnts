@@ -159,6 +159,39 @@ test_that("only recorded iterations of the same call, version and series can sup
   expect_length(plan_agent_model_reuse(reuse_agent(FALSE, "week"), combo, history, current)$sources$run_name, 2)
 })
 
+test_that("a series with many logged iterations keeps rarely used settings in its reuse keys", {
+  # the history reads every logged iteration of the series at once; a setting
+  # value outside the rows sampled for type guessing must not read as missing,
+  # or its key would match a default iteration's
+  path <- withr::local_tempdir()
+  agent <- list(project_info = list(project_name = "reuse_logs", path = path, storage_object = NULL,
+    data_output = "csv", object_output = "rds"), run_id = "rid", agent_version = 1, forecast_approach = "bottoms_up")
+  child <- agent$project_info
+  child$project_name <- paste0(child$project_name, "_", hash_data("A"))
+  name <- function(n) paste0("agent_rid_", hash_data("A"), "_20260101T000000Z_", n)
+  fs::dir_create(fs::path(path, "logs"))
+  for (n in seq_len(300)) {
+    child$run_name <- name(n)
+    utils::write.csv(data.frame(run_name = name(n), created = "2026-01-01 00:00:00", agent_version = 1,
+      agent_forecast_approach = "bottoms_up", weighted_mape = 0.1,
+      lag_periods = if (n == 151) "1---3" else NA_character_,
+      seasonal_period = if (n == 151) "6---12" else "12"),
+    local_artifact_path(child, "logs", extension = "csv"), row.names = FALSE, na = "")
+  }
+  paths <- list.files(file.path(path, "logs"), full.names = TRUE)
+
+  # from the workflow's own listing, and listed by the history reader
+  for (history in list(load_run_results(agent, hash_data("A"), run_log_paths = paths),
+    load_run_results(agent, hash_data("A")))) {
+    logs <- attr(history, "run_logs")
+    rare <- logs[logs$run_name == name(151), , drop = FALSE]
+    expect_identical(as.character(rare$lag_periods), "1---3")
+    expect_identical(as.character(rare$seasonal_period), "6---12")
+    default <- logs[logs$run_name == name(1), , drop = FALSE]
+    expect_false(identical(agent_reuse_key(rare, "xgboost", "R1"), agent_reuse_key(default, "xgboost", "R1")))
+  }
+})
+
 test_that("saved models are reused only with every expected key once and finite scored forecasts", {
   expected <- tibble::tibble(Train_Test_ID = c(1, 1, 2, 3), Date = as.Date("2021-01-01") + c(0, 31, 0, 0),
     Run_Type = c("Future_Forecast", "Future_Forecast", "Back_Test", "Validation"))
@@ -291,6 +324,19 @@ test_that("an iteration whose models are all reused trains nothing and matches a
   for (suffix in c("-single_models", "-average_models")) {
     expect_identical(reuse_file_text(reused, "forecasts", suffix), reuse_file_text(fresh, "forecasts", suffix))
   }
+})
+
+test_that("a parquet copy keeps the column types a full rerun saves", {
+  skip_on_cran()
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("glmnet")
+  # a source with an untuned model saves Hyperparameter_ID as double; an
+  # iteration of tuned models only saves it as integer
+  result <- reuse_compare(list(models = c("meanf", "glmnet"), data_output = "parquet"),
+    list(models = "glmnet", data_output = "parquet"))
+  expect_identical(result$fits, c(0, 0))
+  expect_identical(reuse_file_text(result$reused, "forecasts", "-single_models"),
+    reuse_file_text(result$fresh, "forecasts", "-single_models"))
 })
 
 test_that("an incomplete or missing source model is trained again", {
