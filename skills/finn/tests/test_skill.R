@@ -1560,6 +1560,23 @@ minimum_r <- run_check_env_on_r("4.3.0")
 check("environment check accepts R 4.3 and moves on to package checks",
   identical(minimum_r$status, "needs_install") && isTRUE(minimum_r$data$r_ok))
 
+# Run install_finnts.R with --confirm=true as if R were r_version. The software
+# guard is replaced by a sentinel result, so the call never takes a lock, reaches
+# the network or installs packages. Returns the installer's finn_result() list.
+run_installer_on_r <- function(r_version) {
+  env <- load_functions("install_finnts.R", common)
+  env$getRversion <- function() package_version(r_version)
+  env$finn_software_guard <- function(...) list(result = list(ok = FALSE, status = "reached_software_guard"))
+  env$finn_main <- function(fn) fn(list(confirm = "true"))
+  eval(tail(as.list(parse(file.path(scripts_dir, "install_finnts.R"))), 1)[[1]], env)
+}
+old_r_install <- run_installer_on_r("4.2.3")
+check("installer blocks R older than 4.3 before the software lock or any install",
+  !isTRUE(old_r_install$ok) && identical(old_r_install$status, "blocked") &&
+    grepl("R 4.3", old_r_install$message, fixed = TRUE) && identical(old_r_install$data$r_version, "4.2.3"))
+check("installer lets R 4.3 continue to the software guard",
+  identical(run_installer_on_r("4.3.0")$status, "reached_software_guard"))
+
 if (requireNamespace("finnts", quietly = TRUE)) {
   readiness_env <- load_functions("check_env.R", common)
   fake_namespace <- new.env(parent = emptyenv())

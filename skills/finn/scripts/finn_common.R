@@ -9,6 +9,9 @@
 
 finn_skill_version <- "0.3.9"
 finn_schema_version <- 1L
+# Oldest R that finnts (DESCRIPTION Depends) and the skill's environment check
+# and installer accept.
+finn_min_r_version <- "4.3"
 
 #' Null-coalescing helper
 #'
