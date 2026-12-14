@@ -23,7 +23,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9024</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9026</span>
       </span>
     </div>
 
@@ -100,9 +100,9 @@
     </div>
 
     <div class="section level2">
-<h2 class="page-header" data-toc-text="0.7.0.9024" id="finnts-0709024-development-version">finnts 0.7.0.9024 (DEVELOPMENT VERSION)<a class="anchor" aria-label="anchor" href="#finnts-0709024-development-version"></a></h2>
+<h2 class="page-header" data-toc-text="0.7.0.9026" id="finnts-0709026-development-version">finnts 0.7.0.9026 (DEVELOPMENT VERSION)<a class="anchor" aria-label="anchor" href="#finnts-0709026-development-version"></a></h2>
 <div class="section level3">
-<h3 id="improvements-0-7-0-9024">Improvements<a class="anchor" aria-label="anchor" href="#improvements-0-7-0-9024"></a></h3>
+<h3 id="improvements-0-7-0-9026">Improvements<a class="anchor" aria-label="anchor" href="#improvements-0-7-0-9026"></a></h3>
 <ul><li>
 <code><a href="../reference/create_custom_model.html">create_custom_model()</a></code> creates reusable local/global forecasting models from business rules, validated against worked examples.
 <ul><li>Approval is manual in interactive sessions or automatic.</li>
@@ -193,10 +193,50 @@
 <li>Automatic MARS tuning skips exhaustive pruning, which can exceed 15 minutes per fit; MARS grids and forecasts change once.
 <ul><li>Saved runs keep their chosen pruning when <code><a href="../reference/update_forecast.html">update_forecast()</a></code> refits without retuning.</li>
 </ul></li>
+<li>Global model tuning sends each worker only its own validation split instead of all of them.
+<ul><li>In an 8,205-series Synapse test, training peaked at 40 instead of 72 GB and took 56 instead of 62 minutes.</li>
+<li>Forecasts were identical in that test.</li>
+<li>In rare near-ties, global xgboost can pick different hyperparameters, because a split’s later candidates now continue its random draws.</li>
+</ul></li>
+<li>Hierarchical reconciliation on a local machine sends each worker only its own model’s forecasts, not every model’s.
+<ul><li>Large hierarchies reconciled with many local workers could run out of memory. Reconciled forecasts are unchanged.</li>
+</ul></li>
+<li>
+<code><a href="../reference/prep_data.html">prep_data()</a></code> on a local machine sends each worker only its own series’ input rows instead of the whole input.
+<ul><li>In an 8,205-series test each of 14 workers received a 63 MB copy of the input. Prepared data is unchanged.</li>
+</ul></li>
+<li>Hierarchical <code><a href="../reference/final_models.html">final_models()</a></code> checks reconciled forecasts series by series without rescanning the whole table for each series. Results are unchanged.
+<ul><li>On mounted Spark storage it reads series’ prepared histories on up to 16 driver workers, not one at a time.</li>
+<li>If those workers cannot start or fail, it reads the histories one at a time as before.</li>
+</ul></li>
+<li>Model workflows and trained models no longer carry hidden copies of the data and workflows that built them.
+<ul><li>Each saved workflow previously held one series’ data for every recipe and every other workflow (17 MB in a test).</li>
+<li>Saved <code>prep_models</code> workflow files and trained model files are smaller, and tuning tasks send less data. Training forecasts are unchanged.</li>
+<li>Multistep models with feature selection, and <code><a href="../reference/update_forecast.html">update_forecast()</a></code> refits that change the forecast horizon, no longer carry the training data.</li>
+<li>Existing runs keep their saved files until they are rerun.</li>
+</ul></li>
 </ul></div>
 <div class="section level3">
-<h3 id="bug-fixes-0-7-0-9024">Bug Fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-7-0-9024"></a></h3>
+<h3 id="bug-fixes-0-7-0-9026">Bug Fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-7-0-9026"></a></h3>
+<ul><li>Listing a run’s files in a shared output folder no longer loads every file name in the folder into R.
 <ul><li>
+<code><a href="../reference/get_forecast_data.html">get_forecast_data()</a></code> aborted R (“recursive gc invocation”) on a folder of about 650,000 files from earlier runs.</li>
+<li>Run-specific listings now keep only the run’s matching files; the files found are unchanged.</li>
+<li>A folder that cannot be read still raises an error instead of looking empty.</li>
+</ul></li>
+<li>
+<code><a href="../reference/update_forecast.html">update_forecast()</a></code> refits multistep models trained with feature selection on the model’s own per-lag features.
+<ul><li>A saved multistep model previously pointed at the training loop’s shared feature list.</li>
+<li>A refit then used the features of whichever model trained last for that series, often an R2 model’s single horizon.</li>
+<li>For runs trained with this version, <code><a href="../reference/update_forecast.html">update_forecast()</a></code> forecasts can differ from earlier versions on the same data.</li>
+<li>Runs trained by earlier versions refit as before.</li>
+</ul></li>
+<li>Global models trained with <code>inner_parallel = TRUE</code> no longer run out of memory with <code>future</code> 1.76.0 to 1.82.0.
+<ul><li>Those versions made each tuning task send its worker extra copies of its data, several GB for large global models.</li>
+<li>Worker pools now turn this off; forecasts are unchanged.</li>
+<li>finnts now requires <code>future</code> 1.67.0 or later; earlier versions send similar copies.</li>
+</ul></li>
+<li>
 <code><a href="../reference/prep_data.html">prep_data()</a></code> no longer stops with “need at least two non-NA values to interpolate” when cleaning sparse series.
 <ul><li>This happened when <code>clean_outliers</code> and <code>clean_missing_values</code> were both <code>TRUE</code> and a series had fewer than two observed values.</li>
 <li>That series keeps its uncleaned target in <code>Target_Original</code>, as other columns with too few values already did.</li>
@@ -369,8 +409,9 @@
 <li>Inner parallel pools now start on a free port, so concurrent Spark tasks no longer fail on port clashes.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="breaking-changes-0-7-0-9024">Breaking Changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-7-0-9024"></a></h3>
-<ul><li>Requires R 4.1 and tune 2.0.1 or later; minimum dials, parsnip, recipes, rsample and workflows versions also rise.</li>
+<h3 id="breaking-changes-0-7-0-9026">Breaking Changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-7-0-9026"></a></h3>
+<ul><li>Requires R 4.3 and tune 2.0.1 or later; minimum dials, parsnip, recipes, rsample and workflows versions also rise.</li>
+<li>Current CRAN releases of required packages no longer install on older R; for example, modeltime’s xgboost import needs R 4.3.</li>
 <li>Adds <code>future</code>, <code>future.apply</code> and <code>parallelly</code> imports; all were already installed through existing dependencies.</li>
 <li>Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.</li>
 <li>Upgrade Spark cluster libraries to these versions before installing this finnts version.</li>

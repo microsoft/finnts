@@ -38,7 +38,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9024</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9026</span>
       </span>
     </div>
 
@@ -157,9 +157,10 @@ plan when the run finishes. The pool has at most <code>num_cores</code>
 workers (by default every available core but one, respecting container
 CPU limits), and never more than a modeling step can use: the
 hyperparameter combinations times the validation splits, or the number
-of back-test splits. Each worker needs roughly 400 MB of memory before
-any data is loaded, so leave enough memory headroom when choosing
-<code>num_cores</code>.</p>
+of back-test splits. Global models tune one validation split per task,
+so for them the first count is just the number of validation splits.
+Each worker needs roughly 400 MB of memory before any data is loaded, so
+leave enough memory headroom when choosing <code>num_cores</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="parallel-ai-agent-workflows">Parallel AI Agent Workflows<a class="anchor" aria-label="anchor" href="#parallel-ai-agent-workflows"></a>
@@ -240,14 +241,14 @@ on Azure Synapse</a>.</p>
 <span><span class="co"># connect to spark cluster</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span>sparklyr.log.console <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">sc</span> <span class="op">&lt;-</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu">spark_connect</span><span class="op">(</span>method <span class="op">=</span> <span class="st">"databricks"</span><span class="op">)</span></span>
+<span><span class="va">sc</span> <span class="op">&lt;-</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/sparklyr/man/spark-connections.html" class="external-link">spark_connect</a></span><span class="op">(</span>method <span class="op">=</span> <span class="st">"databricks"</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># call Finn with spark parallel processing</span></span>
 <span><span class="va">hist_data</span> <span class="op">&lt;-</span> <span class="fu">timetk</span><span class="fu">::</span><span class="va"><a href="https://business-science.github.io/timetk/reference/m4_monthly.html" class="external-link">m4_monthly</a></span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu"><a href="https://dplyr.tidyverse.org/reference/rename.html" class="external-link">rename</a></span><span class="op">(</span>Date <span class="op">=</span> <span class="va">date</span><span class="op">)</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">as.character</a></span><span class="op">(</span><span class="va">id</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">data_sdf</span> <span class="op">&lt;-</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu">copy_to</span><span class="op">(</span><span class="va">sc</span>, <span class="va">hist_data</span>, <span class="st">"data_sdf"</span>, overwrite <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="va">data_sdf</span> <span class="op">&lt;-</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu"><a href="https://dplyr.tidyverse.org/reference/copy_to.html" class="external-link">copy_to</a></span><span class="op">(</span><span class="va">sc</span>, <span class="va">hist_data</span>, <span class="st">"data_sdf"</span>, overwrite <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">run_info</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/set_run_info.html">set_run_info</a></span><span class="op">(</span></span>
 <span>  project_name <span class="op">=</span> <span class="st">"finn_fcst"</span>,</span>
@@ -276,11 +277,11 @@ cluster. On an Azure Synapse Spark pool, connect to the pool’s Spark
 installation instead, and give <code><a href="../reference/set_run_info.html">set_run_info()</a></code> a path under
 your ADLS mount, which starts with <code>/synfs</code>:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">sc</span> <span class="op">&lt;-</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu">spark_connect</span><span class="op">(</span></span>
+<code class="sourceCode R"><span><span class="va">sc</span> <span class="op">&lt;-</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/sparklyr/man/spark-connections.html" class="external-link">spark_connect</a></span><span class="op">(</span></span>
 <span>  master <span class="op">=</span> <span class="st">"yarn"</span>,</span>
 <span>  version <span class="op">=</span> <span class="st">"3.5"</span>,</span>
 <span>  spark_home <span class="op">=</span> <span class="st">"/opt/spark"</span>,</span>
-<span>  config <span class="op">=</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu">spark_config</span><span class="op">(</span><span class="op">)</span></span>
+<span>  config <span class="op">=</span> <span class="fu">sparklyr</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/sparklyr/man/spark_config.html" class="external-link">spark_config</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <p>Mount ADLS with <code>fileCacheTimeout = 0</code>. The default mount
 caches file listings and contents for 120 seconds, so outputs that one

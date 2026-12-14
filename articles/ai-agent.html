@@ -38,7 +38,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9024</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9026</span>
       </span>
     </div>
 
@@ -412,7 +412,7 @@ section</a> for details.</li>
 <p>Tip: <code>path</code> controls where logs/forecasts/EDA artifacts
 are saved.<br>
 Supports local filesystem, Azure Blob (via
-<code>AzureStor::blob_container</code>), or Microsoft 365 drives
+<code><a href="https://rdrr.io/pkg/AzureStor/man/blob_container.html" class="external-link">AzureStor::blob_container</a></code>), or Microsoft 365 drives
 (<code>ms365r</code>) via <code>storage_object</code>.</p>
 </blockquote>
 </div>
@@ -444,7 +444,7 @@ forecast series and each <code><a href="../reference/ask_agent.html">ask_agent()
 model can perform both forecast input selection and results analysis
 without conversation history leaking between workflows.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">llm</span> <span class="op">&lt;-</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu">chat_azure_openai</span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-4o-mini"</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="va">llm</span> <span class="op">&lt;-</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/chat_azure_openai.html" class="external-link">chat_azure_openai</a></span><span class="op">(</span>model <span class="op">=</span> <span class="st">"gpt-4o-mini"</span><span class="op">)</span></span></code></pre></div>
 <div class="section level4">
 <h4 id="alternative-github-copilot-cli">Alternative: GitHub Copilot CLI<a class="anchor" aria-label="anchor" href="#alternative-github-copilot-cli"></a>
 </h4>
