@@ -1,6 +1,6 @@
 Package: finnts
 Title: Microsoft Finance Time Series Forecasting Framework
-Version: 0.7.0.9025
+Version: 0.7.0.9026
 Authors@R: 
     c(person(given = "Mike",
            family = "Tokic",
@@ -96,6 +96,6 @@ Suggests:
     vip (>= 0.5.0)
 Config/testthat/edition: 3
 Depends: 
-    R (>= 4.1),
+    R (>= 4.3),
     modeltime
 VignetteBuilder: knitr
