@@ -72,6 +72,26 @@ reuse_hierarchy_data <- function() {
   }))
 }
 
+# Write `n` one-row run logs (columns from `row(name, rare)`) into `path`'s
+# logs folder under `project_name`, for runs named `name(i)`. The run whose
+# file sorts second gets `rare = TRUE`: a combined read of more than 200
+# files guesses column types from a sample of rows that skips the second, so
+# its values are the ones a sampled read would lose. Returns that run's name
+# and the sorted log paths.
+write_logs_with_rare_row <- function(path, project_name, n, name, row) {
+  fs::dir_create(fs::path(path, "logs"))
+  info <- list(project_name = project_name, path = path)
+  files <- vapply(seq_len(n), function(i) {
+    info$run_name <- name(i)
+    as.character(local_artifact_path(info, "logs", extension = "csv"))
+  }, character(1))
+  rare <- order(basename(files), method = "radix")[[2]]
+  for (i in seq_len(n)) {
+    utils::write.csv(row(name(i), i == rare), files[[i]], row.names = FALSE, na = "")
+  }
+  list(rare = name(rare), paths = sort(files, method = "radix"))
+}
+
 # Prepare, train and finalize one global Agent-style iteration over several
 # series, as submit_fcst_run() does for the global search: global models
 # only, trained once on every series. `reuse` is the in-memory plan

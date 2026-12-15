@@ -262,12 +262,13 @@
   - A new version also skips run IDs whose run log exists, even when saved versions can't be listed.
 - The custom-model Agent prompt now says `clean_missing_values` changes custom models' C1 inputs; it said no preprocessing did.
 - Resuming an Agent version after the project's calendar or weekly settings changed now stops with guidance.
-- Agent run histories now read rarely used settings, such as uncommon lag lists, correctly when a series has many iterations.
+- Agent run histories and global resumes now read rarely used settings, such as uncommon lag lists, correctly in long searches.
 - `iterate_forecast()` no longer resumes an interrupted forecast update's global run as one of its iterations.
 - Spark finalization of hierarchical weekly Agent runs no longer copies the input data into every task.
 - Agent searches and forecast updates on numeric-looking series names, such as "123" or "007", no longer fail in CSV projects.
   - Multi-series runs no longer return duplicate rows for such names, and `get_forecast_data()` keeps "007" distinct from "7".
   - Their model, forecast and EDA files are now named by the text name; ensembles now include those series.
+  - Agent versions created before this fix keep failing; start a new version with `overwrite = TRUE`.
 
 ## Breaking Changes
 

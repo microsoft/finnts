@@ -136,6 +136,34 @@ test_that("the latest trained, unrecorded global run of this Agent run is chosen
   expect_null(find_resumable_global_run(agent, paths, history, seed = 123))
 })
 
+test_that("a run to resume keeps rarely used settings in long run-log histories", {
+  # the resumed run's settings are rebuilt from its log, so a value outside
+  # the rows sampled for type guessing must not read as missing. Every log is
+  # unrecorded (cut off after training), so both reads take all of them: the
+  # start listing on local and mounted storage, and the listing on blob and
+  # OneDrive storage.
+  agent <- make_global_resume_run_agent(withr::local_tempdir())
+  name <- function(i) paste0("agent_", agent$run_id, "_", hash_data("all"), "_20260101T090000Z_", i)
+  logs <- write_logs_with_rare_row(agent$project_info$path, paste0("global_resume_", hash_data("all")), 300, name,
+    function(run, rare) {
+      data.frame(run_name = run, created = if (rare) "2026-01-02 10:00:00" else "2026-01-01 10:00:00",
+        lag_periods = if (rare) "1---3" else NA_character_, run_global_models = TRUE, run_local_models = FALSE,
+        global_model_recipes = "R1", feature_selection = FALSE, seed = 123, weighted_mape = NA_real_,
+        agent_version = NA_real_, agent_forecast_approach = NA_character_)
+    })
+  # a read that samples rows for type guessing loses the rare value
+  expect_warning(sampled <- read_file(list(storage_object = NULL, path = agent$project_info$path),
+    file_list = logs$paths, return_type = "df"), class = "vroom_parse_issue")
+  expect_true(is.na(sampled$lag_periods[sampled$run_name == logs$rare]))
+  history <- load_run_results(agent, NULL)
+
+  for (paths in list(agent_run_log_paths(agent, NULL), NULL)) {
+    resume <- find_resumable_global_run(agent, paths, history, seed = 123)
+    expect_identical(resume$run_name, logs$rare)
+    expect_identical(as.character(resume$lag_periods), "1---3")
+  }
+})
+
 test_that("an interrupted forecast update's global child is never resumed as an iteration", {
   # update_forecast() names its global child after the previous best run and
   # logs training before recording it, so a cut-off update looks trained and

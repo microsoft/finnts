@@ -166,28 +166,25 @@ test_that("a series with many logged iterations keeps rarely used settings in it
   path <- withr::local_tempdir()
   agent <- list(project_info = list(project_name = "reuse_logs", path = path, storage_object = NULL,
     data_output = "csv", object_output = "rds"), run_id = "rid", agent_version = 1, forecast_approach = "bottoms_up")
-  child <- agent$project_info
-  child$project_name <- paste0(child$project_name, "_", hash_data("A"))
   name <- function(n) paste0("agent_rid_", hash_data("A"), "_20260101T000000Z_", n)
-  fs::dir_create(fs::path(path, "logs"))
-  for (n in seq_len(300)) {
-    child$run_name <- name(n)
-    utils::write.csv(data.frame(run_name = name(n), created = "2026-01-01 00:00:00", agent_version = 1,
+  logs <- write_logs_with_rare_row(path, paste0("reuse_logs_", hash_data("A")), 300, name, function(run, rare) {
+    data.frame(run_name = run, created = "2026-01-01 10:00:00", agent_version = 1,
       agent_forecast_approach = "bottoms_up", weighted_mape = 0.1,
-      lag_periods = if (n == 151) "1---3" else NA_character_,
-      seasonal_period = if (n == 151) "6---12" else "12"),
-    local_artifact_path(child, "logs", extension = "csv"), row.names = FALSE, na = "")
-  }
-  paths <- list.files(file.path(path, "logs"), full.names = TRUE)
+      lag_periods = if (rare) "1---3" else NA_character_, seasonal_period = if (rare) "6---12" else "12")
+  })
+  # a read that samples rows for type guessing loses the rare values
+  expect_warning(sampled <- read_file(list(storage_object = NULL, path = path), file_list = logs$paths,
+    return_type = "df"), class = "vroom_parse_issue")
+  expect_true(is.na(sampled$lag_periods[sampled$run_name == logs$rare]))
 
   # from the workflow's own listing, and listed by the history reader
-  for (history in list(load_run_results(agent, hash_data("A"), run_log_paths = paths),
+  for (history in list(load_run_results(agent, hash_data("A"), run_log_paths = logs$paths),
     load_run_results(agent, hash_data("A")))) {
-    logs <- attr(history, "run_logs")
-    rare <- logs[logs$run_name == name(151), , drop = FALSE]
+    history_logs <- attr(history, "run_logs")
+    rare <- history_logs[history_logs$run_name == logs$rare, , drop = FALSE]
     expect_identical(as.character(rare$lag_periods), "1---3")
     expect_identical(as.character(rare$seasonal_period), "6---12")
-    default <- logs[logs$run_name == name(1), , drop = FALSE]
+    default <- history_logs[history_logs$run_name != logs$rare, , drop = FALSE][1, , drop = FALSE]
     expect_false(identical(agent_reuse_key(rare, "xgboost", "R1"), agent_reuse_key(default, "xgboost", "R1")))
   }
 })

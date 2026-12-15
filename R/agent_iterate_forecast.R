@@ -1755,8 +1755,10 @@ is_agent_iterate_run <- function(run_name) {
 #' Only global run logs not already read for the history are read: on local
 #' and mounted storage those in `run_log_paths` that are not recorded
 #' iterations; on blob and OneDrive storage (no start listing) the run logs
-#' are listed once. Custom-model runs are never resumed; a restart re-runs
-#' their iteration as before.
+#' are listed once. Column types are guessed from every row, as in
+#' [load_run_results()], because the run's settings are rebuilt from its log
+#' and a rarely used value must not read as missing. Custom-model runs are
+#' never resumed; a restart re-runs their iteration as before.
 #'
 #' @param agent_info Agent info of the run.
 #' @param run_log_paths The global workflow's start listing from
@@ -1791,11 +1793,12 @@ find_resumable_global_run <- function(agent_info, run_log_paths, previous_runs, 
   latest_recorded <- if (length(recorded_times)) max(recorded_times) else NULL
 
   logs <- if (is.null(run_log_paths)) {
-    get_run_info(
+    get_run_info_impl(
       project_name = child_project,
       run_name = NULL,
       storage_object = project_info$storage_object,
-      path = project_info$path
+      path = project_info$path,
+      guess_max = Inf
     )
   } else {
     recorded_files <- if (is.null(recorded_all) || !nrow(recorded_all)) {
@@ -1814,7 +1817,8 @@ find_resumable_global_run <- function(agent_info, run_log_paths, previous_runs, 
       list(storage_object = NULL, path = project_info$path),
       file_list = unread,
       return_type = "df",
-      allow_missing = TRUE
+      allow_missing = TRUE,
+      guess_max = Inf
     )
   }
 

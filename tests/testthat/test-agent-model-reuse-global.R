@@ -92,7 +92,7 @@ test_that("a global iteration copies unchanged global models and matches a full 
   expect_equal(predict(reused_fits$Model_Fit[[1]], new_data), predict(fresh_fits$Model_Fit[[1]], new_data))
 })
 
-test_that("an incomplete global source trains the model again", {
+test_that("a global setting the model uses, or an incomplete source, trains it again", {
   skip_on_cran()
   skip_if_not_installed("xgboost")
   path <- withr::local_tempdir()
@@ -100,13 +100,17 @@ test_that("an incomplete global source trains the model again", {
   plan <- plan_agent_model_reuse(reuse_agent(), NULL, reuse_history(list(first)), reuse_global_run_name(1))
   counts <- reuse_fit_counter()
 
+  # xgboost's lag features change, so it trains again
+  reuse_global_iteration(path, 1, lag_periods = c(1, 2), reuse = plan)
+  expect_identical(counts$tuned, 1)
+
   # one series' copy lacks a back-test row, as a failed fold leaves it
   forecast_path <- local_artifact_path(first, "forecasts", "-global_models", hash_data("B"))
   saved <- read_exact_artifact(first, forecast_path, character_columns = c("Combo", "Combo_ID", "Model_ID"))
   drop <- which(saved$Train_Test_ID == 2)[1]
   write_data(saved[-drop, ], "B", first, "data", "forecasts", "-global_models")
   reuse_global_iteration(path, 2, seasonal_period = c(4, 6), reuse = plan)
-  expect_identical(counts$tuned, 1)
+  expect_identical(counts$tuned, 2)
 })
 
 test_that("global reuse reads series files on an I/O pool and in this process when the pool fails", {

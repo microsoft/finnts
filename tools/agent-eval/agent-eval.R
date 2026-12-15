@@ -666,7 +666,7 @@ agent_eval_report <- function(ctx, results, accuracy, verdict, estimate) {
 # Orchestrate one eval (or run a worker when --worker is given). Prints the plan and an estimate;
 # a live run starts only with --run and within the spend cap. Installs both arms, runs the jobs,
 # writes jobs.csv, series.csv, iterations.csv and report.md to the output folder and returns
-# 1 when the verdict is FAIL, else 0.
+# 1 when the verdict is FAIL, 2 when it is INCONCLUSIVE, else 0.
 agent_eval_main <- function(args, script) {
   agent_eval_guard()
   opts <- agent_eval_options(args)
