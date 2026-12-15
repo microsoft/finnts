@@ -2025,7 +2025,13 @@ get_available_agent_models <- function(combo, foundation_suffix) {
 #' @param available_models Models currently available to this workflow.
 #' @param seasonal_period_limit Training periods from
 #'   [agent_seasonal_period_limit()], or NULL to skip the length check. When
-#'   set, every proposed seasonal period must be less than half of it.
+#'   set, every proposed seasonal period must be less than half of it, and
+#'   `"NULL"` is rejected when [default_seasonal_periods_break_limit()] finds
+#'   that the cadence defaults (`agent_info$project_info$date_type`) leave no
+#'   model able to train.
+#' @param always_run_models Models added to every submitted run after this
+#'   validation (the custom path's mandatory custom models). They count as
+#'   models that can train when checking the cadence default periods.
 #'
 #' @return A validated, formatted input list. Invalid settings raise a typed
 #'   `finnts_reason_proposal_invalid` condition through
@@ -2035,7 +2041,8 @@ validate_agent_proposal <- function(input_list,
                                     agent_info,
                                     combo,
                                     available_models,
-                                    seasonal_period_limit = NULL) {
+                                    seasonal_period_limit = NULL,
+                                    always_run_models = character()) {
   models <- parse_agent_values(input_list$models_to_run, "models_to_run", allow_null = FALSE)
   unknown_models <- setdiff(models, available_models)
   if (length(unknown_models) > 0) {
@@ -2112,12 +2119,30 @@ validate_agent_proposal <- function(input_list,
       "custom periods require stlm-arima, stlm-ets, or tbats in models_to_run."
     )
   }
+  date_type <- agent_info$project_info$date_type
+  null_breaks_limit <- default_seasonal_periods_break_limit(
+    c(always_run_models, models), date_type, seasonal_period_limit
+  )
   if (!identical(seasonal_period, "NULL") && !is.null(seasonal_period_limit) &&
     any(seasonal_period >= seasonal_period_limit / 2)) {
     abort_invalid_agent_proposal(
       "seasonal_period",
       seasonal_period,
-      paste(seasonal_period_limit_rule(seasonal_period_limit), "Propose shorter periods or 'NULL'.")
+      paste(
+        seasonal_period_limit_rule(seasonal_period_limit),
+        if (null_breaks_limit) "Propose shorter periods." else "Propose shorter periods or 'NULL'."
+      )
+    )
+  }
+  if (identical(seasonal_period, "NULL") && null_breaks_limit) {
+    abort_invalid_agent_proposal(
+      "seasonal_period",
+      seasonal_period,
+      paste0(
+        "'NULL' uses the default periods ", paste(get_seasonal_periods(date_type), collapse = "---"),
+        ", which stlm-arima and stlm-ets cannot fit. ", seasonal_period_limit_rule(seasonal_period_limit),
+        " Propose explicit periods below ", format(seasonal_period_limit / 2), " or add other models."
+      )
     )
   }
 
@@ -2521,6 +2546,60 @@ seasonal_period_limit_rule <- function(periods) {
     "Every seasonal period MUST be less than ", format(periods / 2), ", half of the ", periods,
     " periods models train on in the most recent validation split; ",
     "longer periods leave fewer than two full cycles and are rejected."
+  )
+}
+
+#' Check whether the cadence's default seasonal periods break the limit
+#'
+#' A `seasonal_period` of `"NULL"` gives stlm-arima and stlm-ets the cadence
+#' defaults from [get_seasonal_periods()] (12, 6 and 3 for monthly data). On a
+#' short training window the longest default leaves fewer than two full
+#' cycles, so both models fail on every validation split. Only a proposal whose
+#' models are all STL models then fails as a whole: in a mixed list the other
+#' models still train (the first-run model sweep pairs stlm-arima with
+#' `"NULL"`), and tbats tolerates long periods.
+#'
+#' @param models Every model the run would train.
+#' @param date_type Project date type, or NULL when unknown.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL when unknown.
+#'
+#' @return TRUE when every model is stlm-arima or stlm-ets and a default
+#'   period is at least half of `seasonal_period_limit`; FALSE otherwise,
+#'   including when the date type or limit is unknown.
+#' @noRd
+default_seasonal_periods_break_limit <- function(models, date_type, seasonal_period_limit) {
+  if (is.null(seasonal_period_limit) || length(models) == 0L ||
+    !all(models %in% c("stlm-arima", "stlm-ets")) ||
+    length(date_type) != 1L || is.na(date_type) ||
+    !date_type %in% c("year", "quarter", "month", "week", "day")) {
+    return(FALSE)
+  }
+  any(get_seasonal_periods(date_type) >= seasonal_period_limit / 2)
+}
+
+#' Describe when the default seasonal periods break the limit
+#'
+#' Appended to [seasonal_period_limit_rule()] in the reasoning prompts so the
+#' LLM avoids proposals that [validate_agent_proposal()] would reject.
+#'
+#' @param date_type Project date type, or NULL when unknown.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL when unknown.
+#' @param always_run_models Models every run trains regardless of the
+#'   proposal (the custom path's mandatory custom models).
+#'
+#' @return One sentence with a leading space naming the default periods when
+#'   stlm-arima or stlm-ets proposed alone (plus `always_run_models`) would be
+#'   rejected with `"NULL"`, otherwise `""`.
+#' @noRd
+default_seasonal_period_rule <- function(date_type, seasonal_period_limit, always_run_models = character()) {
+  if (!default_seasonal_periods_break_limit(c(always_run_models, "stlm-arima"), date_type, seasonal_period_limit)) {
+    return("")
+  }
+  paste0(
+    " The default periods (", paste(get_seasonal_periods(date_type), collapse = "---"),
+    ") break this limit, so stlm-arima or stlm-ets alone need explicit shorter periods."
   )
 }
 
@@ -4775,7 +4854,8 @@ null_converter <- function(x) {
 #'   Custom enrollment uses a separate constrained prompt with source-free
 #'   candidate metadata; the legacy model/default prompt is unchanged. The local
 #'   prompt's rule 8-J states the seasonal-period limit that [reason_inputs()]
-#'   enforces ([seasonal_period_limit_rule()]).
+#'   enforces ([seasonal_period_limit_rule()]), plus
+#'   [default_seasonal_period_rule()] when the cadence defaults break it.
 #' @noRd
 iterate_forecast_system_prompt <- function(agent_info,
                                            combo = NULL,
@@ -5116,7 +5196,10 @@ iterate_forecast_system_prompt <- function(agent_info,
       rolling_default = rolling_default,
       recipe_default = recipe_default,
       seasonal_period_default = seasonal_period_default,
-      seasonal_limit_rule = seasonal_period_limit_rule(resolve_seasonal_period_limit(agent_info)),
+      seasonal_limit_rule = local({
+        limit <- resolve_seasonal_period_limit(agent_info)
+        paste0(seasonal_period_limit_rule(limit), default_seasonal_period_rule(project_info$date_type, limit))
+      }),
       agent_version = agent_info$agent_version,
       models_rule_10a = models_rule_10a,
       models_rule_10b = models_rule_10b,

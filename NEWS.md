@@ -101,6 +101,7 @@
   - "All models failed to train" lists each model's error, in `train_models()` and `ensemble_models()`.
 - Agent iterations reject seasonal periods too long for the training data before training, and ask for new ones.
   - Each period must be less than half of the periods models train on in the most recent validation split.
+  - `stlm-arima` or `stlm-ets` proposed alone with the default seasonal periods are rejected the same way when a default breaks the limit, for example the monthly 12 with fewer than 25 training periods. Lists with other models keep the defaults.
   - The reasoning prompt states the limit; longer periods previously failed `stlm-arima` and `stlm-ets` on every retry.
 - Listing a run's files in a shared output folder no longer loads every file name in the folder into R.
   - `get_forecast_data()` aborted R ("recursive gc invocation") on a folder of about 650,000 files from earlier runs.

@@ -314,6 +314,35 @@ test_that("custom Agent proposals apply the seasonal-period limit", {
     "less than 16, half of the 32 periods",
     class = "finnts_reason_proposal_invalid"
   )
+
+  # With 23 training periods the monthly default 12 is too long for STL models,
+  # but Finn always adds a local custom model, so stlm-arima is never alone.
+  testthat::local_mocked_bindings(
+    load_eda_results = function(...) data.frame(Analysis = "No EDA needed for this test."),
+    .package = "finnts"
+  )
+  null_proposal <- agent_custom_proposal(models_to_run = "stlm-arima")
+  prompt_info <- list(custom_agent_contract = contract, custom_foundation_suffix = "", seasonal_period_limit = 23L)
+  expect_identical(
+    validate_agent_custom_proposal(null_proposal, contract, "combo-hash", seasonal_period_limit = 23L)$seasonal_period,
+    "NULL"
+  )
+  expect_false(grepl("The default periods", agent_custom_prompt(prompt_info, "combo-hash", 0.1), fixed = TRUE))
+
+  global_only <- agent_custom_fixture(modes = "global")
+  global_contract <- resolve_agent_custom_models(global_only$info, c("business_mean", "stlm-arima"),
+    list(business_mean = global_only$model))
+  expect_error(
+    validate_agent_custom_proposal(null_proposal, global_contract, "combo-hash", seasonal_period_limit = 23L),
+    "'NULL' uses the default periods 12---6---3",
+    class = "finnts_reason_proposal_invalid"
+  )
+  prompt_info$custom_agent_contract <- global_contract
+  expect_match(
+    agent_custom_prompt(prompt_info, "combo-hash", 0.1),
+    "The default periods (12---6---3) break this limit, so stlm-arima or stlm-ets alone need explicit shorter periods.",
+    fixed = TRUE
+  )
 })
 
 test_that("custom Agent recipes add C1 only for selected custom models and survive submission", {
