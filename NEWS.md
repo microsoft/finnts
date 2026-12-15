@@ -98,7 +98,8 @@
   - Tuned models whose candidates all scored on every split choose the same hyperparameters as before.
 - Training failures now name their cause.
   - "model is missing future forecast" adds the error of the future-forecast split.
-  - "All models failed to train" lists each model's error, in `train_models()` and `ensemble_models()`.
+  - "All models failed to train" lists each model's error in `train_models()`.
+  - When every ensemble model fails for a series, `ensemble_models()` adds that list to its "Not all time series were completed" note.
 - Agent iterations reject seasonal periods too long for the training data before training, and ask for new ones.
   - Each period must be less than half of the periods models train on in the most recent validation split.
   - `stlm-arima` or `stlm-ets` proposed alone with the default seasonal periods are rejected the same way when a default breaks the limit, for example the monthly 12 with fewer than 25 training periods. Lists with other models keep the defaults.

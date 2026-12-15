@@ -234,31 +234,28 @@ test_that("ensembles record why every ensemble model failed", {
   )
   train_models(info, run_global_models = FALSE, negative_forecast = TRUE)
 
-  # every ensemble model fails to tune; the series' error is removed by the
-  # per-series loop, so capture the failures the message is built from
-  message_from <- all_models_failed_message
-  captured <- new.env(parent = emptyenv())
-  testthat::local_mocked_bindings(
-    all_models_failed_message = function(failures) {
-      captured$failures <- failures
-      message_from(failures)
-    },
-    .package = "finnts"
-  )
+  # every ensemble model fails to tune; the series' failure reason reaches the
+  # completion note, which names only models from models_to_run
   testthat::local_mocked_bindings(
     tune_grid = function(...) stop("synthetic ensemble tuning failure"),
     .package = "tune"
   )
 
-  expect_message(ensemble_models(info), "Not all time series were completed")
-  # only ensemble models named in models_to_run are trained
-  expect_identical(captured$failures, "glmnet (ensemble): synthetic ensemble tuning failure")
-  two <- c(captured$failures, "xgboost (ensemble): another failure")
+  text <- paste(testthat::capture_messages(ensemble_models(info)), collapse = "")
+  expect_match(text, "Not all time series were completed", fixed = TRUE)
+  expect_match(
+    text,
+    "Every ensemble model failed for 1 of them; the first: All models failed to train:",
+    fixed = TRUE
+  )
+  expect_match(text, "- glmnet (ensemble): synthetic ensemble tuning failure", fixed = TRUE)
+  expect_false(grepl("xgboost (ensemble)", text, fixed = TRUE))
+  two <- c("glmnet (ensemble): synthetic ensemble tuning failure", "xgboost (ensemble): another failure")
   expect_identical(
-    message_from(two),
+    all_models_failed_message(two),
     paste0("All models failed to train:\n- ", two[[1]], "\n- ", two[[2]])
   )
-  expect_identical(message_from(character()), "All models failed to train")
+  expect_identical(all_models_failed_message(character()), "All models failed to train")
   expect_length(list.files(fs::path(info$path, "forecasts"), pattern = "ensemble_models"), 0L)
 })
 

@@ -261,7 +261,7 @@ ensemble_models <- function(run_info,
       )
       if (nrow(initial_results_final_tbl) == 0) {
         cli::cli_alert_warning("No eligible model predictions remain for ensemble training.")
-        return(data.frame(Combo = combo))
+        return(data.frame(Combo = combo, Error = NA_character_))
       }
 
       # create training data for ensemble
@@ -513,10 +513,10 @@ ensemble_models <- function(run_info,
 
       par_end(inner_cl)
 
-      # ensure at least one model ran successfully; foreach returns NULL when
-      # every model was removed
+      # foreach returns NULL when every model was removed. The per-series loop
+      # removes errors, so return the reason for the completion check below.
       if (is.null(model_tbl) || nrow(model_tbl) < 1) {
-        stop(all_models_failed_message(model_failures$messages))
+        return(data.frame(Combo = combo, Error = all_models_failed_message(model_failures$messages)))
       }
 
       # get final combined results and final fitted models
@@ -551,7 +551,7 @@ ensemble_models <- function(run_info,
         suffix = "-ensemble_models"
       )
 
-      return(data.frame(Combo = combo))
+      return(data.frame(Combo = combo, Error = NA_character_))
     } %>%
     base::suppressPackageStartupMessages()
 
@@ -585,11 +585,20 @@ ensemble_models <- function(run_info,
     length()
 
   if (successful_combos != total_combos) {
-    cli::cli_alert_info(paste0(
+    # series whose ensemble models all failed; other errors were removed
+    all_failed <- ensemble_tbl$Error[!is.na(ensemble_tbl$Error)]
+    alert <- paste0(
       "Not all time series were completed within 'ensemble_models', expected ",
       total_combos, " time series but only ", successful_combos,
-      " time series were ran. Some ran into errors."
-    ))
+      " time series were ran. Some ran into errors.",
+      if (length(all_failed) > 0) {
+        paste0(" Every ensemble model failed for ", length(all_failed), " of them; the first: ", all_failed[[1]])
+      } else {
+        ""
+      }
+    )
+    # pass error text as a value so cli doesn't interpret braces in it
+    cli::cli_alert_info("{alert}")
     cli::cli_progress_update()
   }
 }
