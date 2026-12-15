@@ -105,6 +105,6 @@ Config/testthat/start-first: agent, agent-update-selection, train-models-speedup
     final-models-restart, agent-custom-update-global, agent-update-global-recovery,
     agent-custom-iteration-workers, train-models-restart, summarize_models
 Depends: 
-    R (>= 4.1),
+    R (>= 4.3),
     modeltime
 VignetteBuilder: knitr

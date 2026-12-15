@@ -173,7 +173,7 @@ with the sanitized draft. Never share confidential data.
 
 ## Requirements
 
-- R 4.1 or newer (the agent can guide installation).
+- R 4.3 or newer (the agent can guide installation).
 - finnts and a few helper packages, installed by the skill after you agree.
 - For Agent runs (AI-guided model search): access to an LLM through GitHub Copilot,
   Azure OpenAI, or OpenAI. Keys are read from environment variables and never saved.

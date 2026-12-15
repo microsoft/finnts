@@ -27,6 +27,8 @@ Install the Finn skill from https://github.com/microsoft/finnts/tree/main/skills
 
 ## Installation
 
+finnts requires R 4.3 or later.
+
 ### CRAN version
 
 ``` r

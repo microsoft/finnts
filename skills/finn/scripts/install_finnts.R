@@ -197,6 +197,14 @@ finn_compare_finnts <- function(installed, target) {
 }
 
 finn_main(function(args) {
+  # Stop before taking the software lock or installing anything: finnts cannot
+  # install on older R, and skill updates run this newer installer.
+  if (getRversion() < finn_min_r_version) {
+    return(finn_result(FALSE, "blocked",
+      paste0("R ", finn_min_r_version, " or newer is required to install finnts. Nothing was installed."),
+      list(r_version = as.character(getRversion()), min_r_version = finn_min_r_version),
+      "Tell the user to install a newer R from https://cloud.r-project.org, then run the environment check again."))
+  }
   software <- finn_software_guard(args)
   if (!is.null(software$result)) return(software$result)
   if (software$owned) on.exit(finn_machine_lock_release(software$token), add = TRUE)

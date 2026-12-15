@@ -45,8 +45,9 @@ non-importance sections. A dedicated CI job verifies this no-`vip` path with
 `_R_CHECK_FORCE_SUGGESTS_=false` while also excluding the other optional
 feature-selection packages (`Boruta`, `corrr`, and `ranger`).
 
-`vip` requires R 4.1 or newer, matching FinnTS's own R 4.1 minimum, which
-follows from tune 2.x.
+`vip` requires R 4.1 or newer. FinnTS itself requires R 4.3 or newer because
+current CRAN releases of its dependencies do; for example, `modeltime` imports
+`xgboost`, which requires R 4.3.
 
 `ranger` is also declared directly in `Suggests` because FinnTS invokes its
 parsnip engine during optional feature selection and uses Boruta's ranger
