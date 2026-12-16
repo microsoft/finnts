@@ -149,6 +149,9 @@ reuse_history <- function(infos, version = 1) {
   history
 }
 
+# Minimal Agent info for plan_agent_model_reuse(): run "rid", version 1 with
+# reuse on, and the project's date type and weekly-to-daily setting (weekly
+# projects converted to daily never reuse). Returns a list; no I/O.
 reuse_agent <- function(weekly_to_daily = TRUE, date_type = "month") {
   list(run_id = "rid", agent_version = 1, model_reuse = TRUE,
     project_info = list(date_type = date_type, weekly_to_daily = weekly_to_daily))

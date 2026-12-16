@@ -278,7 +278,7 @@
   -   Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.
   -   Upgrade Spark cluster libraries to these versions before installing this finnts version.
 -   Custom models may declare `future`, `future.apply` and `parallelly`, but no longer `plyr` or `gtools`; re-register any that did.
--   `get_forecast_data()` and `get_prepped_data()` now return `Combo` as text in CSV projects with numeric-looking series names.
+-   `get_forecast_data()`, `get_prepped_data()` and `get_trained_models()` keep CSV series IDs such as "007", "2024-01-01" or "TRUE" as text.
 
 # finnts 0.7.0
 

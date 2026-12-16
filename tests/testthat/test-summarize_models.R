@@ -578,6 +578,8 @@ test_that("summarize timegpt with xregs", {
 
 # * Chronos model summarize ----
 
+# Whether CHRONOS_API_URL and CHRONOS_API_TOKEN are both set and non-empty;
+# this file skips on CRAN first. Returns TRUE or FALSE.
 has_chronos_credentials <- function() {
   api_url <- Sys.getenv("CHRONOS_API_URL", unset = NA)
   api_token <- Sys.getenv("CHRONOS_API_TOKEN", unset = NA)
