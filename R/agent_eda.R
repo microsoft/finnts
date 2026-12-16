@@ -989,7 +989,8 @@ data_profile <- function(agent_info) {
   input_data <- read_file(
     run_info = project_info,
     file_list = input_data_list,
-    return_type = "df"
+    return_type = "df",
+    character_columns = "Combo"
   )
 
   # slice data
@@ -1583,6 +1584,9 @@ run_xreg_analysis <- function(input_data, combo_name, date_type, regressors, his
 #' `spark_stage_batches()`. Each series runs in its own `local()` scope, so
 #' its input data is released before the next series is read and a task holds
 #' one series' data at a time. A failing series still stops the stage.
+#' Each series' input is read with `Combo` as text, so its EDA files are named
+#' by the hash of its text label, the name [load_eda_results()] reads; a
+#' numeric-looking label such as "123" would otherwise hash as a number.
 #'
 #' @param agent_info agent information list
 #' @param parallel_processing whether to use parallel processing
@@ -1676,14 +1680,16 @@ run_all_eda_per_combo <- function(agent_info,
   ) %op%
     {
       for (x in batch) local({
-      # read data once for all analyses
+      # read data once for all analyses; Combo stays text because each
+      # analysis names its files by the hash of the series' text label
       input_data_full <- read_file(
         run_info = project_info,
         path = paste0(
           "/input_data/", hash_data(project_info$project_name), "-",
           hash_data(agent_info$run_id), "-", x, ".", project_info$data_output
         ),
-        return_type = "df"
+        return_type = "df",
+        character_columns = "Combo"
       ) %>%
         dplyr::mutate(Date = as.Date(Date))
 
@@ -1980,7 +1986,8 @@ resolve_combo_hashes <- function(agent_info, combo_hashes) {
         df <- read_file(
           run_info = project_info,
           file_list = input_files$Path[i],
-          return_type = "df"
+          return_type = "df",
+          character_columns = "Combo"
         )
         if ("Combo" %in% names(df) && nrow(df) > 0) {
           unique(df$Combo)[1]

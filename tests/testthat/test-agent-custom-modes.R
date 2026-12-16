@@ -127,4 +127,10 @@ test_that("custom reasoning prompts show one typed proposal template per mode", 
   instance <- custom_prompt_instance(template, agent_custom_candidates(contract, "combo", "")$models[[1L]])
   instance$external_regressors <- "Driver"
   expect_no_error(validate_agent_custom_proposal(instance, contract, "combo"))
+  # C1 skips every built-in transformation except missing-value cleaning,
+  # which imputes C1 history (custom_view_build()), so the prompt must not
+  # tell the LLM that preprocessing never reaches custom inputs
+  expect_false(grepl("does not transform custom C1 inputs", prompt, fixed = TRUE))
+  expect_match(prompt, "clean_missing_values does: TRUE imputes missing C1 history values", fixed = TRUE)
+  expect_match(prompt, "never change custom C1 inputs", fixed = TRUE)
 })

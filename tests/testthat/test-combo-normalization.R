@@ -257,6 +257,45 @@ test_that("prep_data uses the same canonical combo identity", {
   expect_equal(hash_data(unique(prepped$Combo)), hash_data(expected_combo))
 })
 
+test_that("single-series runs keep a numeric-looking series name through training and selection", {
+  skip_on_cran()
+  # every Agent local iteration is a single-series run; CSV type guessing
+  # reads "123" as the number 123, whose hash names no file prep or selection uses
+  path <- withr::local_tempdir()
+  info <- reuse_iteration(path, 0, c("meanf", "snaive"), id = "123")
+  expect_false(any(grepl(hash_data(123), list.files(path, recursive = TRUE), fixed = TRUE)))
+  forecasts <- read_selection_file(info, "forecasts", "-single_models", "123")
+  expect_setequal(forecasts$Model_ID, c("meanf--local--R1", "snaive--local--R1"))
+  expect_true("Best_Model" %in% names(forecasts))
+})
+
+test_that("multi-series runs keep numeric-looking series names distinct and unduplicated", {
+  skip_on_cran()
+  # CSV type guessing read "123" as 123, so training saved a second copy under
+  # that number's hash, and read "7" and "007" back as the same name
+  path <- withr::local_tempdir()
+  ids <- c("123", "007", "7")
+  input <- do.call(rbind, lapply(seq_along(ids), function(k) {
+    index <- seq_len(30)
+    data.frame(id = ids[[k]], Date = seq(as.Date("2018-01-01"), by = "month", length.out = 30),
+      value = 100 * k + 2 * index + 12 * sin(2 * pi * index / 12) + (index %% 5) * 3)
+  }))
+  run_info <- set_run_info(project_name = "numeric_multi", run_name = "numeric_multi", path = path)
+  suppressMessages(forecast_time_series(run_info, input, combo_variables = "id", target_variable = "value",
+    date_type = "month", forecast_horizon = 2, back_test_scenarios = 2, models_to_run = c("meanf", "snaive"),
+    run_global_models = FALSE, recipes_to_run = "R1", return_data = FALSE, num_cores = 1))
+
+  files <- list.files(path, recursive = TRUE)
+  numeric_hashes <- c(hash_data(123), hash_data(123L), hash_data(7), hash_data(7L))
+  expect_false(any(vapply(numeric_hashes, function(hash) any(grepl(hash, files, fixed = TRUE)), logical(1))))
+  forecast <- get_forecast_data(run_info)
+  expect_setequal(unique(forecast$Combo), ids)
+  expect_setequal(unique(forecast$id), ids)
+  expect_false(anyNA(forecast$Best_Model))
+  expect_false(anyDuplicated(forecast[c("Combo", "Model_ID", "Train_Test_ID", "Date")]) > 0)
+  expect_setequal(unique(get_prepped_data(run_info, "R1")$Combo), ids)
+})
+
 test_that("prep_data gives blank combo values the NA label in every forecast approach", {
   history_dates <- seq.Date(as.Date("2022-01-01"), by = "month", length.out = 24)
   combos <- tibble::tibble(Region = c("North", "North", "South"), Site = c("A", "  ", ""))

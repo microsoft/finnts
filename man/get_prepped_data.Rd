@@ -14,7 +14,8 @@ get_prepped_data(run_info, recipe, return_type = "df")
 \item{return_type}{return type}
 }
 \value{
-table of prepped data
+table of prepped data. With \code{return_type = "df"}, \code{Combo} and the
+combo variable columns hold series names as text.
 }
 \description{
 Get Prepped Data

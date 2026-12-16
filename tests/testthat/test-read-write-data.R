@@ -219,7 +219,46 @@ for (provider in c("blob_container", "ms_drive")) {
     expect_setequal(transport$downloads, as.character(c(history_path, hierarchy_path)))
     expect_length(transport$downloads, 2L)
   })
+
+  test_that(paste("repeated", provider, "reads through a staging folder overwrite one copy per file"), {
+    source <- artifact_test_run(withr::local_tempdir())
+    for (id in c("A", "B")) artifact_test_recipe(source, id, "R1", value = match(id, LETTERS))
+    remote <- source
+    remote$path <- "provider-artifacts"
+    transport <- local_artifact_provider(provider)
+    remote$storage_object <- transport$storage_object
+    paths <- vapply(c("A", "B"), function(id) {
+      path <- as.character(artifact_test_path(remote, "forecasts", id, "-average_models"))
+      transport$files[[path]] <- artifact_test_path(source, "prep_data", id, "-R1")
+      path
+    }, character(1))
+    staging <- withr::local_tempdir()
+    expected <- read_exact_artifact(remote, paths)
+
+    expect_equal(read_exact_artifact(remote, paths, staging_dir = staging), expected, ignore_attr = "problems")
+    expect_equal(read_exact_artifact(remote, paths, staging_dir = staging), expected, ignore_attr = "problems")
+    expect_setequal(list.files(staging), c("1.csv", "2.csv"))
+    # a now-missing optional file is not read from the earlier read's copy
+    transport$files[[paths[["B"]]]] <- NULL
+    expect_equal(read_exact_artifact(remote, paths, allow_missing = TRUE, staging_dir = staging),
+      read_exact_artifact(remote, paths[["A"]]), ignore_attr = "problems")
+  })
 }
+
+test_that("condensed forecasts keep numeric-looking series names distinct", {
+  run_info <- artifact_test_run(withr::local_tempdir())
+  fs::dir_create(fs::path(run_info$path, "forecasts"))
+  for (combo in c("007", "7")) {
+    write_data(tibble::tibble(Combo = combo, Model_ID = "meanf--local--R1", Forecast = 1), combo, run_info,
+      "data", "forecasts", "-single_models")
+  }
+
+  condense_data(run_info)
+
+  condensed <- list.files(fs::path(run_info$path, "forecasts"), pattern = "-condensed\\.csv$", full.names = TRUE)
+  expect_length(condensed, 1L)
+  expect_setequal(read_file(run_info, file_list = condensed, character_columns = "Combo")$Combo, c("007", "7"))
+})
 
 test_that("strict CSV fallback preserves valid empty and populated files", {
   run_info <- artifact_test_run(withr::local_tempdir())
@@ -316,6 +355,21 @@ test_that("parquet forecast reads combine model and simple-average files like CS
   expect_type(ids$parquet, "double")
   expect_identical(ids$parquet, c(1, NA))
   expect_identical(ids$parquet, ids$csv)
+})
+
+test_that("qs2 object artifacts are read back from their resolved files", {
+  # The qs2 branch used to read the unresolved `path` argument, so training
+  # could not load model workflows saved with object_output = "qs2".
+  skip_if_not_installed("qs2")
+  run_info <- artifact_test_run(withr::local_tempdir(), "csv", "qs2")
+  fits <- tibble::tibble(Model_ID = "meanf--local--R1", Model_Fit = list(list(value = 1)))
+  write_data(fits, "A", run_info, "object", "models", "-single_models")
+  path <- artifact_test_path(run_info, "models", "A", "-single_models", "qs2")
+  relative <- paste0("/models/", fs::path_file(path))
+
+  expect_identical(read_file(run_info, path = relative), fits)
+  expect_identical(read_exact_artifact(run_info, path), fits)
+  expect_identical(read_exact_artifact(run_info, path, return_type = "object"), fits)
 })
 
 test_that("settled reads wait only on mounted Spark storage", {

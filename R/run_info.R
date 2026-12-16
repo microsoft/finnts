@@ -276,6 +276,27 @@ get_run_info <- function(project_name = NULL,
                          run_name = NULL,
                          storage_object = NULL,
                          path = NULL) {
+  get_run_info_impl(project_name, run_name, storage_object, path)
+}
+
+#' Read run logs for get_run_info()
+#'
+#' Implements [get_run_info()]. Internal callers that read many logs together
+#' pass `guess_max = Inf`: a column's type is guessed from a sample of rows
+#' across all files, so a rarely used value outside the sample, such as
+#' `"1---3"` in a mostly empty settings column, would otherwise read as missing.
+#'
+#' @inheritParams get_run_info
+#' @param guess_max CSV rows sampled to guess each column's type; see
+#'   [read_file()].
+#'
+#' @return Data frame of run log information, as from [get_run_info()].
+#' @noRd
+get_run_info_impl <- function(project_name = NULL,
+                              run_name = NULL,
+                              storage_object = NULL,
+                              path = NULL,
+                              guess_max = 100) {
   # input checks
   if (!inherits(run_name, c("NULL", "character"))) {
     stop("`run_name` must either be a NULL or a string")
@@ -331,7 +352,8 @@ get_run_info <- function(project_name = NULL,
 
     run_tbl <- read_file(info_list,
       file_list = file_path,
-      return_type = "df"
+      return_type = "df",
+      guess_max = guess_max
     )
   } else {
     # read relative file path that contains wildcards
@@ -343,7 +365,8 @@ get_run_info <- function(project_name = NULL,
     run_tbl <- read_file(info_list,
       path = file_path,
       return_type = "df",
-      allow_missing = is.null(run_name)
+      allow_missing = is.null(run_name),
+      guess_max = guess_max
     )
   }
 

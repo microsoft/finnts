@@ -1,4 +1,4 @@
-# finnts 0.7.0.9026 (DEVELOPMENT VERSION)
+# finnts 0.7.0.9027 (DEVELOPMENT VERSION)
 
 ## Improvements
 
@@ -86,6 +86,11 @@
   - Saved `prep_models` workflow files and trained model files are smaller, and tuning tasks send less data. Training forecasts are unchanged.
   - Multistep models with feature selection, and `update_forecast()` refits that change the forecast horizon, no longer carry the training data.
   - Existing runs keep their saved files until they are rerun.
+- Later Agent iterations copy models already trained with identical inputs instead of retraining them; results match a full rerun.
+  - Copies come only from earlier iterations of the same `iterate_forecast()` call.
+  - Global iterations copy the built-in global models (xgboost, chronos2, timegpt); custom global models always retrain.
+  - Daily-converted weekly runs always retrain; `options(finnts.agent_model_reuse = FALSE)` turns reuse off.
+  - Custom models are copied too, until `clean_missing_values` changes their raw C1 data.
 
 ## Bug Fixes
 
@@ -250,6 +255,20 @@
 -   Multistep glmnet, xgboost, cubist, mars and svm models now train when finnts is loaded but not attached.
   -   Previously they were silently dropped, for example in `finnts::` calls or background jobs.
 -   Inner parallel pools now start on a free port, so concurrent Spark tasks no longer fail on port clashes.
+- Rerunning `train_models()` after an interrupted global write now trains missing series and records completion.
+- Rerunning a trained run with a different `negative_forecast` now stops with the changed-input error instead of ignoring it.
+- Runs saved with `object_output = "qs2"` can now be read back; previously training failed loading its model workflows.
+- Two Agent versions created within the same second no longer share a run ID and overwrite each other.
+  - A new version also skips run IDs whose run log exists, even when saved versions can't be listed.
+- The custom-model Agent prompt now says `clean_missing_values` changes custom models' C1 inputs; it said no preprocessing did.
+- Resuming an Agent version after the project's calendar or weekly settings changed now stops with guidance.
+- Agent run histories and global resumes now read rarely used settings, such as uncommon lag lists, correctly in long searches.
+- `iterate_forecast()` no longer resumes an interrupted forecast update's global run as one of its iterations.
+- Spark finalization of hierarchical weekly Agent runs no longer copies the input data into every task.
+- Agent searches and forecast updates on numeric-looking series names, such as "123" or "007", no longer fail in CSV projects.
+  - Multi-series runs no longer return duplicate rows for such names, and `get_forecast_data()` keeps "007" distinct from "7".
+  - Their model, forecast and EDA files are now named by the text name; ensembles now include those series.
+  - Agent versions created before this fix keep failing; start a new version with `overwrite = TRUE`.
 
 ## Breaking Changes
 
@@ -259,6 +278,7 @@
   -   Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.
   -   Upgrade Spark cluster libraries to these versions before installing this finnts version.
 -   Custom models may declare `future`, `future.apply` and `parallelly`, but no longer `plyr` or `gtools`; re-register any that did.
+-   `get_forecast_data()`, `get_prepped_data()` and `get_trained_models()` keep CSV series IDs such as "007", "2024-01-01" or "TRUE" as text.
 
 # finnts 0.7.0
 

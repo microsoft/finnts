@@ -23,6 +23,7 @@ The consumers of these lists usually need no edits, but confirm the model flows 
 - [ ] `get_available_agent_models()` derives from `list_models()` minus foundation models, intersected with `list_global_models()` for global runs. Confirm the model appears where intended.
 - [ ] Decide whether the model belongs in the first-iteration rule lists `models_rule_10a`, `models_rule_10b`, and `models_rule_10c`, and update the matching prompt text for rules 9-A/9-B/9-C and the example JSON.
 - [ ] If the model consumes `seasonal_period`, add it to prompt rule 8-H and to the custom-period validation that currently requires `stlm-arima`, `stlm-ets`, or `tbats`.
+- [ ] Add the model to `agent_reuse_model_class()` in `R/agent_model_reuse.R`, which decides when a later iteration may copy its saved fit. Pick the class of every prepared input it uses: `univariate` (Target and Date only), `seasonal` (also `seasonal_period`), `foundation` (raw `_original` regressors) or `multivariate` (engineered predictors such as lags, rolling windows and regressors). A class that is too narrow copies fits whose inputs changed.
 - [ ] Preserve the [iteration selection policy](../../.claude/rules/agent-runtime.md#iteration-selection-policy); adding a model must not change how iterations are compared.
 
 ## 4. Agent Update (`R/agent_update_forecast.R`)
@@ -47,6 +48,7 @@ The consumers of these lists usually need no edits, but confirm the model flows 
 - [ ] `tests/testthat/test-summarize_models.R`: add the model to `models_to_run` and add a focused summarizer test.
 - [ ] `tests/testthat/test-forecast_time_series.R`: an end-to-end standard forecast that trains the model.
 - [ ] `tests/testthat/test-agent-graceful-abort.R`: available-model and first-iteration prompt rule assertions.
+- [ ] `tests/testthat/test-agent-model-reuse.R`: the reuse-class test fails until the model has a class; add a reuse test if its class depends on a setting no existing test changes.
 - [ ] `tests/testthat/test-agent-update-selection.R`: update default model assertions, if the default list changed.
 - [ ] Multistep, global, or optional-dependency tests when the model is in those categories.
 

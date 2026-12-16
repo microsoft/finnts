@@ -220,7 +220,8 @@ ensemble_models <- function(run_info,
 
       combo <- x
 
-      # model forecasts
+      # model forecasts; series names stay text so their outputs and history
+      # lookups use the same hash as the files they came from
       single_model_tbl <- NULL
       if (run_local_models) {
         suppressWarnings(try(
@@ -229,7 +230,8 @@ ensemble_models <- function(run_info,
               "/forecasts/", hash_data(run_info$project_name), "-", hash_data(run_info$run_name),
               "-", combo, "-single_models.", run_info$data_output
             ),
-            return_type = "df"
+            return_type = "df",
+            character_columns = c("Combo", "Combo_ID", "Model_ID")
           ),
           silent = TRUE
         ))
@@ -243,7 +245,8 @@ ensemble_models <- function(run_info,
               "/forecasts/", hash_data(run_info$project_name), "-", hash_data(run_info$run_name),
               "-", combo, "-global_models.", run_info$data_output
             ),
-            return_type = "df"
+            return_type = "df",
+            character_columns = c("Combo", "Combo_ID", "Model_ID")
           ),
           silent = TRUE
         ))

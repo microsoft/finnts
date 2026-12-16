@@ -3063,7 +3063,8 @@ update_forecast_combo <- function(agent_info,
         "/prep_data/", hash_data(new_run_info$project_name), "-", hash_data(new_run_info$run_name),
         "-orig_combo_info.", new_run_info$data_output
       ) %>% fs::path_tidy(),
-      return_type = "df"
+      return_type = "df",
+      character_columns = c("Combo", "Combo_Hash")
     )
 
     if (combo != "All-Data") {
@@ -3467,6 +3468,9 @@ update_model_execution <- function(expression, model, recoverable) {
 #'   rows, target isolation, selected components and exact source identity remain.
 #'   Raw C1 custom data is never transformed, so stationary and Box-Cox reversal
 #'   apply only to built-in recipes, matching train_models().
+#'   A series' prepared recipes are read with the same text columns training
+#'   uses ([prep_data_character_columns()]), so numeric-looking series names
+#'   keep their identity and refits are saved under the names later steps read.
 #'   Reconstructed historical-driver workflows retain their prediction dispatch
 #'   in the returned fitted objects, including after serialization.
 #' @noRd
@@ -3501,7 +3505,8 @@ fit_models <- function(run_info,
           hash_data(combo), "-R1.",
           run_info$data_output
         ) %>% fs::path_tidy(),
-        return_type = "df"
+        return_type = "df",
+        character_columns = prep_data_character_columns("R1")
       ) %>%
         adjust_combo_column()
     }
@@ -3517,7 +3522,8 @@ fit_models <- function(run_info,
         hash_data(combo), "-R2.",
         run_info$data_output
       ) %>% fs::path_tidy(),
-      return_type = "df"
+      return_type = "df",
+      character_columns = prep_data_character_columns("R2")
     ) %>%
       adjust_combo_column()
   }
@@ -3530,7 +3536,8 @@ fit_models <- function(run_info,
       read_file(
         run_info = run_info,
         file_list = local_artifact_path(run_info, "prep_data", "-C1", hash_data(combo)),
-        return_type = "df"
+        return_type = "df",
+        character_columns = prep_data_character_columns("C1", custom_run_character_columns(custom))
       )
     }
     c1_tbl <- adjust_combo_column(c1_tbl)

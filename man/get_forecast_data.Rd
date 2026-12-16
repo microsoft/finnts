@@ -12,7 +12,9 @@ get_forecast_data(run_info, return_type = "df")
 \item{return_type}{return type}
 }
 \value{
-table of final forecast results
+table of final forecast results. With \code{return_type = "df"}, \code{Combo}
+and the combo variable columns hold series names as text, so names such as
+"007" keep their leading zeros.
 }
 \description{
 Get Final Forecast Data

@@ -15,7 +15,9 @@
 #' @param run_info run info using the [set_run_info()] function
 #' @param return_type return type
 #'
-#' @return table of final forecast results
+#' @return table of final forecast results. With `return_type = "df"`, `Combo`
+#'   and the combo variable columns hold series names as text, so names such as
+#'   "007" keep their leading zeros.
 #'
 #' @examples
 #' \donttest{
@@ -144,13 +146,14 @@ get_forecast_data <- function(run_info,
   # be stale on a mount, and read_settled() then repeats only the read below.
   # Spark tables ("sdf") are read by Spark from storage, not through the mount,
   # so they keep the single wildcard-path read.
+  # Combo stays text so numeric-looking series names keep their identity
   settle <- identical(return_type, "df")
   read_forecasts <- if (local_hierarchy) {
     reconciled_files <- unique(c(
       local_artifact_path(run_info, "forecasts", "-reconciled", hash_data("Best-Model")),
       local_artifact_inventory(run_info, "forecasts", "-*-reconciled")
     ))
-    function() read_local_artifacts(run_info, reconciled_files)
+    function() read_local_artifacts(run_info, reconciled_files, character_columns = "Combo")
   } else if (provider_hierarchy) {
     reconciled_files <- list_files(run_info$storage_object,
       local_artifact_path(run_info, "forecasts", "-*-reconciled"), fail_on_error = TRUE)
@@ -161,13 +164,14 @@ get_forecast_data <- function(run_info,
       local_artifact_path(run_info, "forecasts", "-reconciled", hash_data("Best-Model")),
       reconciled_files
     ))
-    function() read_exact_artifact(run_info, reconciled_files)
+    function() read_exact_artifact(run_info, reconciled_files, character_columns = "Combo")
   } else if (local_reads && condensed && identical(forecast_approach, "bottoms_up")) {
-    function() read_local_artifacts(run_info, condensed_files)
+    function() read_local_artifacts(run_info, condensed_files, character_columns = "Combo")
   } else if (single_combo) {
     function() {
       read_file(run_info,
-        file_list = local_model_artifact_files(run_info, "forecasts"), strict = TRUE
+        file_list = local_model_artifact_files(run_info, "forecasts"), strict = TRUE,
+        character_columns = "Combo"
       )
     }
   } else {
@@ -179,7 +183,8 @@ get_forecast_data <- function(run_info,
       read_file(run_info,
         path = fcst_path,
         file_list = forecast_files,
-        return_type = return_type
+        return_type = return_type,
+        character_columns = "Combo"
       )
     }
   }
@@ -287,7 +292,8 @@ get_trained_models <- function(run_info) {
 #' @param recipe recipe to return. Either a value of "R1" or "R2"
 #' @param return_type return type
 #'
-#' @return table of prepped data
+#' @return table of prepped data. With `return_type = "df"`, `Combo` and the
+#'   combo variable columns hold series names as text.
 #'
 #' @examples
 #' \donttest{
@@ -348,11 +354,13 @@ get_prepped_data <- function(run_info,
 
   prep_data_tbl <- if (local_reads && length(run_info$combo) == 1L) {
     read_local_artifacts(run_info,
-      local_artifact_path(run_info, "prep_data", paste0("-", recipe), run_info$combo)
+      local_artifact_path(run_info, "prep_data", paste0("-", recipe), run_info$combo),
+      character_columns = prep_data_character_columns(recipe)
     )
   } else read_file(run_info,
     path = data_path,
-    return_type = return_type
+    return_type = return_type,
+    character_columns = prep_data_character_columns(recipe)
   )
   prep_data_tbl <- prep_data_tbl %>%
     tidyr::separate(
@@ -841,7 +849,9 @@ download_file <- function(storage_object,
 #'   per-file fallback reader always uses every row; non-CSV reads ignore this.
 #'
 #' @return file read into memory. CSV files are read with the vroom thread count
-#'   from `csv_read_threads()`; the parsed data doesn't depend on it.
+#'   from `csv_read_threads()`; the parsed data doesn't depend on it. RDS and
+#'   QS2 objects are read from the resolved (downloaded or listed) files, by
+#'   their extension, for both `"df"` and `"object"` return types.
 #' @noRd
 read_file <- function(run_info,
                       path = NULL,
@@ -975,7 +985,7 @@ read_file <- function(run_info,
             tibble::tibble()
         }
       ),
-      qs2 = qs2::qs_read(path)
+      qs2 = files %>% purrr::map_dfr(qs2::qs_read)
     )
   } else if (return_type == "sdf") {
     switch(file_ext,
@@ -1007,7 +1017,7 @@ read_file <- function(run_info,
       )
     )
   } else if (return_type == "object") {
-    readRDS(files)
+    if (identical(file_ext, "qs2")) qs2::qs_read(files) else readRDS(files)
   }
 }
 
@@ -1140,12 +1150,19 @@ download_exact_artifact <- function(storage_object, path, destination, allow_mis
 #' @param missing_value Value returned for confirmed missing optional artifacts.
 #' @param character_columns Optional CSV identifier columns parsed as text.
 #' @param guess_max CSV rows sampled for type guessing; see [read_file()].
+#' @param staging_dir Optional fixed folder for staging remote paths. Each
+#'   read stages its files there as `<position>.<extension>`, overwriting the
+#'   previous read's files, so a caller that reads repeatedly (iteration
+#'   reuse) keeps at most one copy per position. `NULL` stages each path in a
+#'   new temporary directory. Local paths are never staged.
 #' @return The requested output, or NULL when all optional paths are absent.
-#'   Remote paths are staged once per distinct path in temporary directories.
+#'   Remote paths are staged once per distinct path, in new temporary
+#'   directories or in `staging_dir`.
 #'   Provider and strict read errors propagate; stored artifacts are not changed.
 #' @noRd
 read_exact_artifact <- function(run_info, file_list, return_type = "df", allow_missing = FALSE,
-                                 character_columns = NULL, missing_value = NULL, guess_max = 100) {
+                                 character_columns = NULL, missing_value = NULL, guess_max = 100,
+                                 staging_dir = NULL) {
   if (is.null(run_info$storage_object)) {
     if (allow_missing) {
       file_list <- local_artifact_files(file_list, allow_missing = TRUE)
@@ -1155,10 +1172,17 @@ read_exact_artifact <- function(run_info, file_list, return_type = "df", allow_m
       character_columns = character_columns, guess_max = guess_max))
   }
   staged <- character()
-  for (path in unique(as.character(file_list))) {
-    directory <- tempfile("finnts-artifact-")
+  paths <- unique(as.character(file_list))
+  for (index in seq_along(paths)) {
+    path <- paths[[index]]
+    if (is.null(staging_dir)) {
+      directory <- tempfile("finnts-artifact-")
+      destination <- fs::path(directory, fs::path_file(path))
+    } else {
+      directory <- staging_dir
+      destination <- fs::path(directory, paste0(index, ".", fs::path_ext(path)))
+    }
     fs::dir_create(directory)
-    destination <- fs::path(directory, fs::path_file(path))
     if (download_exact_artifact(run_info$storage_object, path, destination, allow_missing)) {
       staged <- c(staged, destination)
     }
@@ -1293,6 +1317,28 @@ read_local_artifacts <- function(run_info, file_list, return_type = "df",
   )
 }
 
+#' CSV columns a prepared-recipe read keeps as text
+#'
+#' Preparation names each series' files by the hash of its text label, and
+#' training and selection name their outputs from the label they read back.
+#' CSV type guessing reads a numeric-looking label such as "123" as the
+#' number 123, whose hash differs, and can read "007" as 7, so training would
+#' save fits and forecasts under names selection and Agent reads don't use. Every
+#' recipe read therefore keeps `Combo` as text, in single- and multi-series
+#' runs alike. C1 reads also keep the custom string drivers declared for C1.
+#'
+#' @param recipe Recipe ID being read.
+#' @param character_columns Declared custom string drivers for C1.
+#'
+#' @return Character vector of columns to read as text. No I/O.
+#' @noRd
+prep_data_character_columns <- function(recipe, character_columns = NULL) {
+  if (identical(recipe, "C1")) {
+    return(unique(c("Combo", character_columns)))
+  }
+  "Combo"
+}
+
 #' Load recipe data into memory
 #'
 #' @param run_info run info using the [set_run_info()] function
@@ -1302,8 +1348,9 @@ read_local_artifacts <- function(run_info, file_list, return_type = "df",
 #' @param character_columns Declared custom string drivers parsed as text on
 #'   C1 CSV reads only. Native formats and ordinary recipes are unchanged.
 #'
-#' @return recipe data as data frame. Custom-only C1 data keeps `Combo` as text
-#'   so CSV labels such as "007" match the custom workflow template.
+#' @return recipe data as data frame. Every recipe keeps `Combo` as text (see
+#'   [prep_data_character_columns()]) so CSV labels such as "007" or "123"
+#'   keep their identity.
 #' @noRd
 get_recipe_data <- function(run_info,
                             combo = "single",
@@ -1376,7 +1423,7 @@ get_recipe_data <- function(run_info,
   for (recipe in unique(file_name_tbl$Recipe)) {
     temp_path <- file_name_tbl %>%
       dplyr::filter(Recipe == recipe)
-    recipe_character_columns <- if (identical(recipe, "C1")) unique(c("Combo", character_columns))
+    recipe_character_columns <- prep_data_character_columns(recipe, character_columns)
 
     if (local_reads) {
       temp_file_tbl <- read_local_artifacts(run_info, temp_path$Path,
@@ -1422,6 +1469,11 @@ get_recipe_data <- function(run_info,
 }
 
 #' Condense forecast output files into less files
+#'
+#' Combines the run's per-series forecast files into batches of up to 10,000
+#' files, each saved as one `-condensed` file. `Combo`, `Combo_ID` and
+#' `Model_ID` are read as text so the condensed copies keep the series names
+#' exactly (for example `"007"` stays distinct from `"7"`).
 #'
 #' @param run_info run info using the [set_run_info()] function
 #' @param parallel_processing type of parallel processing to run
@@ -1486,7 +1538,8 @@ condense_data <- function(run_info,
 
     data <- read_file(run_info,
       file_list = files,
-      return_type = "df"
+      return_type = "df",
+      character_columns = c("Combo", "Combo_ID", "Model_ID")
     )
 
     write_data(

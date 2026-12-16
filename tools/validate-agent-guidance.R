@@ -243,12 +243,27 @@ if (length(excluded_package_paths) > 0) {
   fail(".Rbuildignore excludes required package content: ", paste(excluded_package_paths, collapse = ", "))
 }
 
-development_directories <- c(".github", ".claude", ".agents", ".cursor")
+development_directories <- c(".github", ".claude", ".agents", ".cursor", "tools/agent-eval")
 included_directories <- development_directories[
   !vapply(development_directories, excluded_from_build, logical(1))
 ]
 if (length(included_directories) > 0) {
   fail(".Rbuildignore must exclude development directories: ", paste(included_directories, collapse = ", "))
+}
+
+# The live Agent eval spends LLM tokens, so only a developer may start it.
+automated_files <- workspace_files[
+  grepl("^(\\.github/workflows|R|tests|vignettes|inst)/", workspace_files) &
+    grepl("\\.(R|r|Rmd|qmd|ya?ml|sh|ps1)$", workspace_files)
+]
+eval_callers <- automated_files[vapply(automated_files, function(path) {
+  any(grepl("agent-eval", read_lines(path), fixed = TRUE))
+}, logical(1))]
+if (length(eval_callers) > 0) {
+  fail(
+    "tools/agent-eval is development-only; remove references from: ",
+    paste(eval_callers, collapse = ", ")
+  )
 }
 
 adapter_environment <- new.env(parent = baseenv())
