@@ -91,7 +91,7 @@
 
 - Multistep `svm-poly` now tunes its polynomial degree as a whole number from 1 to 3, as the regular `svm-poly` does.
   - Fractional degrees could make it return non-finite forecasts, so the model failed with "model is missing future forecast".
-  - Saved fits and hyperparameter grids from earlier versions are refit with the degree truncated to a whole number, the degree kernlab trained with.
+  - Earlier saved fits and grids refit with the degree truncated to a whole number, as kernlab trained them.
   - Forecasts of multistep `svm-poly` runs, including `update_forecast()` refits of earlier fits, can change.
 - Hyperparameter tuning now chooses among the candidates that scored on the most validation splits, then by lowest average RMSE.
   - A candidate that failed on most splits could previously win on a few easy ones and then fail its refit.
@@ -99,10 +99,11 @@
 - Training failures now name their cause.
   - "model is missing future forecast" adds the error of the future-forecast split.
   - "All models failed to train" lists each model's error in `train_models()`.
-  - When every ensemble model fails for a series, `ensemble_models()` adds that list to its "Not all time series were completed" note.
+  - If every ensemble model fails for a series, `ensemble_models()` adds that list to its incomplete-series note.
 - Agent iterations reject seasonal periods too long for the training data before training, and ask for new ones.
   - Each period must be less than half of the periods models train on in the most recent validation split.
-  - `stlm-arima` or `stlm-ets` proposed alone with the default seasonal periods are rejected the same way when a default breaks the limit, for example the monthly 12 with fewer than 25 training periods. Lists with other models keep the defaults.
+  - `stlm-arima` or `stlm-ets` proposed alone with default seasonal periods are rejected when a default breaks the limit.
+  - For example, monthly 12 needs at least 25 training periods. Lists with other models keep the defaults.
   - The reasoning prompt states the limit; longer periods previously failed `stlm-arima` and `stlm-ets` on every retry.
 - Listing a run's files in a shared output folder no longer loads every file name in the folder into R.
   - `get_forecast_data()` aborted R ("recursive gc invocation") on a folder of about 650,000 files from earlier runs.
