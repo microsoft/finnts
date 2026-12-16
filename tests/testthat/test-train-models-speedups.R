@@ -186,6 +186,19 @@ test_that("hyperparameter selection is unchanged when every candidate scored on 
   expect_identical(select_best_rmse(complete, "glmnet"), tune::select_best(complete, metric = "rmse"))
 })
 
+test_that("hyperparameter selection does not count non-finite RMSE as coverage", {
+  # penalty 5 has an infinite RMSE on all three splits; the others scored on one split only
+  infinite <- coverage_tune_result(drop = list("1" = c(0.001, 0.1), "2" = c(0.001, 0.1)), rmse_5 = Inf)
+  summary <- tune::collect_metrics(infinite)
+  expect_identical(summary$n[summary$penalty == 5], 3L)
+  finite <- summary[summary$penalty != 5, ]
+  expect_identical(
+    select_best_rmse(infinite, "glmnet")$penalty,
+    finite$penalty[which.min(finite$mean)]
+  )
+  expect_identical(select_best_rmse(infinite, "glmnet")$penalty, tune::select_best(infinite, metric = "rmse")$penalty)
+})
+
 test_that("a refit without a future forecast names the future split's error", {
   # Train_Test_ID 1 gets the window whose targets are all missing, so only the
   # future split's fit fails

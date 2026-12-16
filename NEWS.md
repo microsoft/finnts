@@ -93,17 +93,19 @@
   - Fractional degrees could make it return non-finite forecasts, so the model failed with "model is missing future forecast".
   - Earlier saved fits and grids refit with the degree truncated to a whole number, as kernlab trained them.
   - Forecasts of multistep `svm-poly` runs, including `update_forecast()` refits of earlier fits, can change.
-- Hyperparameter tuning now chooses among the candidates that scored on the most validation splits, then by lowest average RMSE.
+- Hyperparameter tuning now picks among candidates with a finite RMSE on the most validation splits, then lowest average RMSE.
   - A candidate that failed on most splits could previously win on a few easy ones and then fail its refit.
   - Tuned models whose candidates all scored on every split choose the same hyperparameters as before.
 - Training failures now name their cause.
   - "model is missing future forecast" adds the error of the future-forecast split.
   - "All models failed to train" lists each model's error in `train_models()`.
   - If every ensemble model fails for a series, `ensemble_models()` adds that list to its incomplete-series note.
-- Agent iterations reject seasonal periods too long for the training data before training, and ask for new ones.
+- Agent iterations reject `stlm-arima` and `stlm-ets` seasonal periods too long for the training data, and ask for new ones.
   - Each period must be less than half of the periods models train on in the most recent validation split.
+  - `tbats` is not limited; it drops periods it can't fit and still forecasts.
   - `stlm-arima` or `stlm-ets` proposed alone with default seasonal periods are rejected when a default breaks the limit.
   - For example, monthly 12 needs at least 25 training periods. Lists with other models keep the defaults.
+  - A new version's first iteration no longer replays earlier runs whose seasonal periods break the limit.
   - The reasoning prompt states the limit; longer periods previously failed `stlm-arima` and `stlm-ets` on every retry.
 - Listing a run's files in a shared output folder no longer loads every file name in the folder into R.
   - `get_forecast_data()` aborted R ("recursive gc invocation") on a folder of about 650,000 files from earlier runs.

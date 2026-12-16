@@ -1191,10 +1191,12 @@ collect_resample_predictions <- function(resamples, model) {
 #' tune averages each candidate's RMSE over only the validation splits it
 #' scored on, so a candidate that failed on most splits can win on a few easy
 #' ones and then fail its refit. Candidates are therefore ranked by coverage
-#' first: only those that scored on the most validation splits compete, and
-#' among them the lowest mean RMSE wins (ties keep tune's candidate order).
-#' When every candidate scored on the same splits, the result is exactly
-#' `tune::select_best()`.
+#' first: only those with a finite RMSE on the most validation splits compete,
+#' and among them the lowest mean finite RMSE wins (ties keep tune's candidate
+#' order). Non-finite RMSE (for example `Inf` from exploding predictions) does
+#' not count as coverage, although tune counts it in `n`. When every candidate
+#' scored a finite RMSE on the same splits, or none scored any finite RMSE, the
+#' result is exactly `tune::select_best()`.
 #'
 #' @param tune_results A `tune::tune_grid()` result.
 #' @param model Model name for the error.
@@ -1211,11 +1213,21 @@ select_best_rmse <- function(tune_results, model) {
   }
   candidates <- tune::collect_metrics(tune_results)
   candidates <- candidates[candidates$.metric == "rmse", , drop = FALSE]
-  if (length(unique(candidates$n)) <= 1L) {
+  splits <- tune::collect_metrics(tune_results, summarize = FALSE)
+  splits <- splits[splits$.metric == "rmse", , drop = FALSE]
+  finite <- is.finite(splits$.estimate)
+  candidates$finite_n <- vapply(candidates$.config, function(config) {
+    sum(finite[splits$.config == config])
+  }, numeric(1))
+  candidates$finite_mean <- vapply(candidates$.config, function(config) {
+    estimates <- splits$.estimate[splits$.config == config & finite]
+    if (length(estimates)) mean(estimates) else NA_real_
+  }, numeric(1))
+  if ((all(finite) && length(unique(candidates$n)) <= 1L) || max(candidates$finite_n) == 0) {
     return(tune::select_best(tune_results, metric = "rmse"))
   }
-  complete <- candidates[candidates$n == max(candidates$n), , drop = FALSE]
-  best <- complete[order(complete$mean), , drop = FALSE][1L, , drop = FALSE]
+  complete <- candidates[candidates$finite_n == max(candidates$finite_n), , drop = FALSE]
+  best <- complete[order(complete$finite_mean), , drop = FALSE][1L, , drop = FALSE]
   parameters <- tune::.get_tune_parameter_names(tune_results)
   best[, c(parameters, ".config"), drop = FALSE]
 }
