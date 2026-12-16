@@ -60,7 +60,7 @@ Rscript tools/agent-eval/run-agent-eval.R --baseline=HEAD --size=smoke --run
 | `--cores` | `4` | Cores per job for model training (`inner_parallel`) |
 | `--jobs` | `1` | Jobs run at once; `2` runs each baseline/candidate pair side by side |
 | `--wmape-tolerance` | `0.005` | Largest acceptable worsening of the mean best WMAPE |
-| `--out` | R user cache, `agent-eval/<timestamp>` | Output folder |
+| `--out` | R user cache, `agent-eval/<timestamp>` | Output folder; must be new or empty |
 
 ## Cases
 

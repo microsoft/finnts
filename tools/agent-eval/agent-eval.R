@@ -664,7 +664,8 @@ agent_eval_report <- function(ctx, results, accuracy, verdict, estimate) {
 }
 
 # Orchestrate one eval (or run a worker when --worker is given). Prints the plan and an estimate;
-# a live run starts only with --run and within the spend cap. Installs both arms, runs the jobs,
+# a live run starts only with --run and within the spend cap. Stops before planning output when
+# the output folder already contains files. Installs both arms, runs the jobs,
 # writes jobs.csv, series.csv, iterations.csv and report.md to the output folder and returns
 # 1 when the verdict is FAIL, 2 when it is INCONCLUSIVE, else 0.
 agent_eval_main <- function(args, script) {
@@ -687,6 +688,11 @@ agent_eval_main <- function(args, script) {
     candidate = agent_eval_resolve_arm(root, opts$candidate))
   out <- agent_eval_or(opts$out, file.path(tools::R_user_dir("finnts", "cache"), "agent-eval",
     format(Sys.time(), "%Y%m%d-%H%M%S")))
+  # job folders and result files have fixed names, so an earlier eval's files in
+  # the same folder would be resumed or read as this eval's results
+  if (length(list.files(out, all.files = TRUE, no.. = TRUE))) {
+    stop("--out must be a new or empty folder; ", out, " already contains files.", call. = FALSE)
+  }
   max_usd <- as.numeric(opts$max_usd)
 
   cat("finnts Agent eval plan\n")
