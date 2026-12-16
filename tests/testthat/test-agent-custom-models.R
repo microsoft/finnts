@@ -327,7 +327,7 @@ test_that("custom Agent proposals apply the seasonal-period limit", {
     validate_agent_custom_proposal(null_proposal, contract, "combo-hash", seasonal_period_limit = 23L)$seasonal_period,
     "NULL"
   )
-  expect_false(grepl("The default periods", agent_custom_prompt(prompt_info, "combo-hash", 0.1), fixed = TRUE))
+  expect_false(grepl("stays valid when models_to_run", agent_custom_prompt(prompt_info, "combo-hash", 0.1), fixed = TRUE))
 
   global_only <- agent_custom_fixture(modes = "global")
   global_contract <- resolve_agent_custom_models(global_only$info, c("business_mean", "stlm-arima"),
@@ -340,7 +340,8 @@ test_that("custom Agent proposals apply the seasonal-period limit", {
   prompt_info$custom_agent_contract <- global_contract
   expect_match(
     agent_custom_prompt(prompt_info, "combo-hash", 0.1),
-    "The default periods (12---6---3) break this limit, so stlm-arima or stlm-ets alone need explicit shorter periods.",
+    paste0("\"NULL\" (defaults 12---6---3) stays valid when models_to_run includes any model other than ",
+      "stlm-arima and stlm-ets; stlm-arima or stlm-ets alone need explicit periods below 11.5."),
     fixed = TRUE
   )
 })

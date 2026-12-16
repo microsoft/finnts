@@ -579,11 +579,11 @@ test_that("STL models proposed alone cannot keep default periods that break the 
     expect_s3_class(error, "finnts_reason_proposal_invalid")
     expect_identical(error$field, "seasonal_period")
     expect_match(conditionMessage(error), "'NULL' uses the default periods 12---6---3", fixed = TRUE)
-    expect_match(conditionMessage(error), "Propose explicit periods below 11.5 or add other models.", fixed = TRUE)
+    expect_match(conditionMessage(error), "Propose explicit periods below 11.5, or add other models to keep 'NULL'.", fixed = TRUE)
   }
   # too-long explicit periods suggest 'NULL' only where it would be accepted
   expect_match(conditionMessage(tryCatch(validate("3---12", "stlm-arima"), error = identity)),
-    "Propose shorter periods. Please", fixed = TRUE)
+    "Propose shorter periods, or add other models to keep 'NULL'. Please", fixed = TRUE)
   expect_match(conditionMessage(tryCatch(validate("12", "arima---stlm-arima"), error = identity)),
     "Propose shorter periods or 'NULL'.", fixed = TRUE)
 
@@ -618,7 +618,7 @@ test_that("local system prompt states the seasonal-period limit", {
     ),
     fixed = TRUE
   )
-  expect_false(grepl("The default periods", prompt, fixed = TRUE))
+  expect_false(grepl("stays valid when models_to_run", prompt, fixed = TRUE))
 
   # 23 training periods: the monthly defaults break the limit for STL models alone
   short <- iterate_forecast_system_prompt(
@@ -629,8 +629,8 @@ test_that("local system prompt states the seasonal-period limit", {
   expect_match(
     short,
     paste0(
-      "are rejected. The default periods (12---6---3) break this limit, ",
-      "so stlm-arima or stlm-ets alone need explicit shorter periods."
+      "are rejected. \"NULL\" (defaults 12---6---3) stays valid when models_to_run includes any model ",
+      "other than stlm-arima and stlm-ets; stlm-arima or stlm-ets alone need explicit periods below 11.5."
     ),
     fixed = TRUE
   )

@@ -2130,7 +2130,7 @@ validate_agent_proposal <- function(input_list,
       seasonal_period,
       paste(
         seasonal_period_limit_rule(seasonal_period_limit),
-        if (null_breaks_limit) "Propose shorter periods." else "Propose shorter periods or 'NULL'."
+        if (null_breaks_limit) "Propose shorter periods, or add other models to keep 'NULL'." else "Propose shorter periods or 'NULL'."
       )
     )
   }
@@ -2141,7 +2141,7 @@ validate_agent_proposal <- function(input_list,
       paste0(
         "'NULL' uses the default periods ", paste(get_seasonal_periods(date_type), collapse = "---"),
         ", which stlm-arima and stlm-ets cannot fit. ", seasonal_period_limit_rule(seasonal_period_limit),
-        " Propose explicit periods below ", format(seasonal_period_limit / 2), " or add other models."
+        " Propose explicit periods below ", format(seasonal_period_limit / 2), ", or add other models to keep 'NULL'."
       )
     )
   }
@@ -2589,17 +2589,21 @@ default_seasonal_periods_break_limit <- function(models, date_type, seasonal_per
 #' @param always_run_models Models every run trains regardless of the
 #'   proposal (the custom path's mandatory custom models).
 #'
-#' @return One sentence with a leading space naming the default periods when
-#'   stlm-arima or stlm-ets proposed alone (plus `always_run_models`) would be
-#'   rejected with `"NULL"`, otherwise `""`.
+#' @return One sentence with a leading space, when stlm-arima or stlm-ets
+#'   proposed alone (plus `always_run_models`) would be rejected with
+#'   `"NULL"`: `"NULL"` stays valid with any other model, and stlm-arima or
+#'   stlm-ets alone need explicit periods below half the limit. Otherwise `""`.
 #' @noRd
 default_seasonal_period_rule <- function(date_type, seasonal_period_limit, always_run_models = character()) {
   if (!default_seasonal_periods_break_limit(c(always_run_models, "stlm-arima"), date_type, seasonal_period_limit)) {
     return("")
   }
+  # say "NULL" stays valid with other models; otherwise the limit reads as
+  # forbidding "NULL" for every model list
   paste0(
-    " The default periods (", paste(get_seasonal_periods(date_type), collapse = "---"),
-    ") break this limit, so stlm-arima or stlm-ets alone need explicit shorter periods."
+    ' "NULL" (defaults ', paste(get_seasonal_periods(date_type), collapse = "---"),
+    ") stays valid when models_to_run includes any model other than stlm-arima and stlm-ets; ",
+    "stlm-arima or stlm-ets alone need explicit periods below ", format(seasonal_period_limit / 2), "."
   )
 }
 
