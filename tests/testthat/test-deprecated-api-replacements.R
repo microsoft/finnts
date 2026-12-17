@@ -35,6 +35,17 @@ timetk_rolling_windows <- function(data, columns, periods, .f, names) {
   ))
 }
 
+# Skip a test that compares against timetk_rolling_windows() when purrr can no
+# longer run it: timetk calls purrr::cross_df(), which purrr removes or makes
+# defunct (an error). No inputs; returns invisibly or skips the calling test.
+skip_without_timetk_reference <- function() {
+  usable <- tryCatch({
+    suppressWarnings(purrr::cross_df(list(a = 1)))
+    TRUE
+  }, error = function(error) FALSE)
+  skip_if_not(usable, "purrr no longer provides the timetk reference")
+}
+
 # Name rolling-window columns in finnts' period-major order. Inputs: lag
 # columns, periods and statistic suffix. Returns a character vector.
 rolling_window_names <- function(columns, periods, statistic) {
@@ -88,7 +99,7 @@ test_that("single-point ensemble grids are reproducible and within parameter ran
 })
 
 test_that("rolling windows match timetk for every statistic, period and missing pattern", {
-  skip_if_not(exists("cross_df", envir = asNamespace("purrr")), "purrr no longer provides the timetk reference")
+  skip_without_timetk_reference()
   columns <- c("Target_lag1", "Target_lag3")
   periods <- c(3, 6, 12)
   statistics <- list(
@@ -109,7 +120,7 @@ test_that("rolling windows match timetk for every statistic, period and missing 
 })
 
 test_that("rolling windows overwrite existing columns and ignore absent inputs like timetk", {
-  skip_if_not(exists("cross_df", envir = asNamespace("purrr")), "purrr no longer provides the timetk reference")
+  skip_without_timetk_reference()
   data <- rolling_window_fixture()
   data$Target_lag1_roll3_Avg <- -1
   columns <- c("Target_lag1", "Target_lag99")
@@ -123,7 +134,7 @@ test_that("rolling windows overwrite existing columns and ignore absent inputs l
 })
 
 test_that("R1 and R2 feature recipes are unchanged and free of deprecated timetk calls", {
-  skip_if_not(exists("cross_df", envir = asNamespace("purrr")), "purrr no longer provides the timetk reference")
+  skip_without_timetk_reference()
   cases <- list(
     list(by = "month", n = 30, date_type = "month", lags = c(1, 3), windows = c(3, 6), fourier = c(3, 6), horizon = 3),
     list(by = "week", n = 60, date_type = "week", lags = c(1, 4), windows = c(4, 8), fourier = c(4, 13), horizon = 4),

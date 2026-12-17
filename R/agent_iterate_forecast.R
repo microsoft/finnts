@@ -388,6 +388,10 @@ iterate_forecast <- function(agent_info,
     # series optimized one after another in this process share one inner pool
     local_inner_pool(inner_parallel && is.null(parallel_processing))
 
+    # every series shares one split plan, so plan it once for the run's
+    # seasonal-period limit rather than in every series' prompts and retries
+    agent_info <- cache_seasonal_period_limit(agent_info)
+
     local_models <- run_agent_local_series(
       agent_info_lean = agent_custom_worker_info(agent_info, keep_llm = TRUE),
       local_combo_list = local_combo_list,
@@ -1395,7 +1399,10 @@ save_best_agent_run <- function(agent_info) {
 #' @details Custom contracts constrain mode/representation and preserve existing
 #'   session isolation. Workers receive names and identity references, then load
 #'   the authoritative version-owned enrollment before reasoning. They never
-#'   fall through to an unselected local pool.
+#'   fall through to an unselected local pool. A local workflow stores the run's
+#'   seasonal-period limit on its in-memory `agent_info` when the caller has
+#'   not ([cache_seasonal_period_limit()]), so its prompt and reasoning
+#'   attempts plan the run's splits at most once.
 #'
 #' @return A list containing the results of the workflow.
 #' @noRd
@@ -1422,6 +1429,8 @@ fcst_agent_workflow <- function(agent_info,
   } else {
     "bottoms_up"
   }
+  # local prompts and every reasoning attempt reuse one seasonal-period limit
+  if (!is.null(combo)) agent_info <- cache_seasonal_period_limit(agent_info)
 
   # create one fresh session for this series and all of its iterations
   agent_info$llm <- new_llm_session(agent_info$llm)
@@ -2014,13 +2023,28 @@ get_available_agent_models <- function(combo, foundation_suffix) {
 #' @param agent_info Agent metadata.
 #' @param combo A combo hash for local models, or NULL for global models.
 #' @param available_models Models currently available to this workflow.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL to skip the length check. When
+#'   set and the proposal includes stlm-arima or stlm-ets, every proposed
+#'   seasonal period must be less than half of it
+#'   ([seasonal_settings_break_limit()]); tbats is not limited. `"NULL"` is
+#'   rejected when [default_seasonal_periods_break_limit()] finds that the
+#'   cadence defaults (`agent_info$project_info$date_type`) leave no model
+#'   able to train.
+#' @param always_run_models Models added to every submitted run after this
+#'   validation (the custom path's mandatory custom models). They count as
+#'   models that can train when checking the cadence default periods.
 #'
-#' @return A validated, formatted input list.
+#' @return A validated, formatted input list. Invalid settings raise a typed
+#'   `finnts_reason_proposal_invalid` condition through
+#'   [abort_invalid_agent_proposal()].
 #' @noRd
 validate_agent_proposal <- function(input_list,
                                     agent_info,
                                     combo,
-                                    available_models) {
+                                    available_models,
+                                    seasonal_period_limit = NULL,
+                                    always_run_models = character()) {
   models <- parse_agent_values(input_list$models_to_run, "models_to_run", allow_null = FALSE)
   unknown_models <- setdiff(models, available_models)
   if (length(unknown_models) > 0) {
@@ -2095,6 +2119,32 @@ validate_agent_proposal <- function(input_list,
       "seasonal_period",
       seasonal_period,
       "custom periods require stlm-arima, stlm-ets, or tbats in models_to_run."
+    )
+  }
+  date_type <- agent_info$project_info$date_type
+  null_breaks_limit <- default_seasonal_periods_break_limit(
+    c(always_run_models, models), date_type, seasonal_period_limit
+  )
+  if (!identical(seasonal_period, "NULL") &&
+    seasonal_settings_break_limit(c(always_run_models, models), seasonal_period, date_type, seasonal_period_limit)) {
+    abort_invalid_agent_proposal(
+      "seasonal_period",
+      seasonal_period,
+      paste(
+        seasonal_period_limit_rule(seasonal_period_limit),
+        if (null_breaks_limit) "Propose shorter periods, or add other models to keep 'NULL'." else "Propose shorter periods or 'NULL'."
+      )
+    )
+  }
+  if (identical(seasonal_period, "NULL") && null_breaks_limit) {
+    abort_invalid_agent_proposal(
+      "seasonal_period",
+      seasonal_period,
+      paste0(
+        "'NULL' uses the default periods ", paste(get_seasonal_periods(date_type), collapse = "---"),
+        ", which stlm-arima and stlm-ets cannot fit. ", seasonal_period_limit_rule(seasonal_period_limit),
+        " Propose explicit periods below ", format(seasonal_period_limit / 2), ", or add other models to keep 'NULL'."
+      )
     )
   }
 
@@ -2393,6 +2443,245 @@ parse_agent_seasonal_period <- function(value) {
   )
 }
 
+#' Training periods that bound Agent seasonal-period proposals
+#'
+#' Seasonal models need at least two full cycles of training data: for a
+#' period at least half the training window, `stats::stl()` fails ("series is
+#' not periodic or has less than two periods") or `forecast::mstl()` drops the
+#' period and the `modeltime` fit fails. [prep_data()] pads every Agent series
+#' back to the run's `hist_start_date`, so all series share one train/test
+#' split plan, rebuilt here with the helpers [prep_models()] and input
+#' validation use. The shortest window a seasonal model must fit is the most
+#' recent validation split: models without hyperparameters stop at the first
+#' validation split that fits ([check_untuned_validation()]), and back-test
+#' and future-forecast splits train on more periods. Proposals must use
+#' periods below half of the returned count.
+#'
+#' @param agent_info Agent metadata with `project_info$date_type`,
+#'   `hist_start_date`, `hist_end_date`, `forecast_horizon`, and optional
+#'   `back_test_scenarios` and `back_test_spacing`.
+#'
+#' @return The number of periods, from `hist_start_date` through the most
+#'   recent validation split's training end, or NULL when the history bounds
+#'   are missing or no validation split can be planned. Reads and writes no
+#'   storage.
+#' @noRd
+agent_seasonal_period_limit <- function(agent_info) {
+  date_type <- agent_info$project_info$date_type
+  horizon <- suppressWarnings(as.numeric(agent_info$forecast_horizon))
+  bounds <- lapply(agent_info[c("hist_start_date", "hist_end_date")], function(value) {
+    if (length(value) != 1L) return(as.Date(NA))
+    tryCatch(as.Date(value), error = function(error) as.Date(NA))
+  })
+  if (length(date_type) != 1L || is.na(date_type) || length(horizon) != 1L || is.na(horizon) ||
+    length(bounds) != 2L || anyNA(c(bounds[[1]], bounds[[2]]))) {
+    return(NULL)
+  }
+  tryCatch({
+    grid <- validation_date_grid(bounds[[1]], bounds[[2]], date_type, horizon)
+    splits <- suppressMessages(plan_train_test_splits(
+      grid, bounds[[2]], horizon, agent_info$back_test_scenarios,
+      get_back_test_spacing(agent_info$back_test_spacing, date_type)
+    ))
+    validation_ends <- splits$Train_End[splits$Run_Type == "Validation"]
+    if (length(validation_ends) == 0L) NULL else sum(grid$Date <= max(validation_ends))
+  }, error = function(error) NULL)
+}
+
+#' Seasonal-period limit for one Agent run, computed at most once
+#'
+#' [agent_seasonal_period_limit()] rebuilds the run's whole train/test split
+#' plan, which takes seconds on monthly data and up to minutes on long daily
+#' histories, and every series of a run has the same limit. [iterate_forecast()]
+#' computes it once before dispatching series and [fcst_agent_workflow()] once
+#' per series when it is missing, storing it in memory only as
+#' `agent_info$seasonal_period_limit`. Prompts and every reasoning attempt read
+#' it through this function.
+#'
+#' @param agent_info Agent metadata, optionally holding
+#'   `seasonal_period_limit` (a whole number, or `NA` when unknown).
+#'
+#' @return The stored limit, NULL when the stored value is `NA`, or
+#'   [agent_seasonal_period_limit()] computed now when none is stored. Reads
+#'   and writes no storage.
+#' @noRd
+resolve_seasonal_period_limit <- function(agent_info) {
+  if (!"seasonal_period_limit" %in% names(agent_info)) {
+    return(agent_seasonal_period_limit(agent_info))
+  }
+  limit <- agent_info[["seasonal_period_limit"]]
+  if (length(limit) != 1L || is.na(limit)) NULL else limit
+}
+
+#' Store the seasonal-period limit on Agent metadata
+#'
+#' @param agent_info Agent metadata.
+#'
+#' @return `agent_info` with `seasonal_period_limit` set to the value from
+#'   [resolve_seasonal_period_limit()], or `NA` when unknown, so later calls
+#'   reuse it instead of planning splits again. In memory only.
+#' @noRd
+cache_seasonal_period_limit <- function(agent_info) {
+  agent_info[["seasonal_period_limit"]] <- resolve_seasonal_period_limit(agent_info) %||% NA_integer_
+  agent_info
+}
+
+#' Describe the seasonal-period limit
+#'
+#' Shared by the reasoning prompts and the invalid-proposal message so the LLM
+#' sees the same limit in both. The limit binds only stlm-arima and stlm-ets,
+#' whose STL decomposition needs two full cycles; tbats drops periods it
+#' cannot fit and still forecasts.
+#'
+#' @param periods Training periods from [agent_seasonal_period_limit()], or
+#'   NULL when unknown.
+#'
+#' @return One sentence naming the largest allowed stlm-arima and stlm-ets
+#'   period (exclusive) and the window it comes from, or the general two-cycle
+#'   rule when `periods` is NULL, followed by a sentence that tbats can use
+#'   longer periods.
+#' @noRd
+seasonal_period_limit_rule <- function(periods) {
+  if (is.null(periods)) {
+    return(paste0(
+      "For stlm-arima and stlm-ets, every seasonal period MUST be less than half of the periods models train on; ",
+      "longer periods leave fewer than two full cycles and are rejected. tbats can use longer periods."
+    ))
+  }
+  paste0(
+    "For stlm-arima and stlm-ets, every seasonal period MUST be less than ", format(periods / 2),
+    ", half of the ", periods, " periods models train on in the most recent validation split; ",
+    "longer periods leave fewer than two full cycles and are rejected. tbats can use longer periods."
+  )
+}
+
+#' Check whether seasonal settings break the seasonal-period limit
+#'
+#' stlm-arima and stlm-ets fail on every validation split when a seasonal
+#' period is at least half of the training window, so explicit periods are
+#' checked whenever either model is in the list. tbats is never limited: it
+#' drops periods it cannot fit and still forecasts. `"NULL"` is checked with
+#' [default_seasonal_periods_break_limit()].
+#'
+#' @param models Every model the run would train.
+#' @param seasonal_period Numeric seasonal periods, or the string `"NULL"`.
+#' @param date_type Project date type, or NULL when unknown.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL when unknown.
+#'
+#' @return TRUE when the settings would make stlm-arima or stlm-ets fail (or,
+#'   for `"NULL"`, leave no model able to train); FALSE otherwise, including
+#'   when the limit is unknown.
+#' @noRd
+seasonal_settings_break_limit <- function(models, seasonal_period, date_type, seasonal_period_limit) {
+  if (is.null(seasonal_period_limit) || !any(models %in% c("stlm-arima", "stlm-ets"))) {
+    return(FALSE)
+  }
+  if (identical(seasonal_period, "NULL")) {
+    return(default_seasonal_periods_break_limit(models, date_type, seasonal_period_limit))
+  }
+  any(seasonal_period >= seasonal_period_limit / 2)
+}
+
+#' Leave previous-version runs that break the seasonal-period limit out of replay
+#'
+#' Rule 14-A makes a new Agent version's first iteration replay the previous
+#' version's best run. A run whose seasonal settings break the current limit
+#' would be rejected ([validate_agent_proposal()]) and, if sent, would fail
+#' training, so it is not offered for replay; the LLM replays the best run
+#' still listed. Only the prompt's earlier-version table changes: run counts,
+#' duplicate checks and change budgets use current-version rows.
+#'
+#' @param previous_version_results Earlier-version run history from
+#'   [new_reason_history()], with `models_to_run` and `seasonal_period`.
+#' @param date_type Project date type, or NULL when unknown.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL when unknown.
+#'
+#' @return `previous_version_results` without the rows for which
+#'   [seasonal_settings_break_limit()] is TRUE; unchanged when the limit is
+#'   unknown, the input is not a data frame, or a column is missing.
+#' @noRd
+drop_replay_runs_beyond_seasonal_limit <- function(previous_version_results, date_type, seasonal_period_limit) {
+  if (is.null(seasonal_period_limit) || !is.data.frame(previous_version_results) ||
+    nrow(previous_version_results) == 0L ||
+    !all(c("models_to_run", "seasonal_period") %in% names(previous_version_results))) {
+    return(previous_version_results)
+  }
+  breaks <- vapply(seq_len(nrow(previous_version_results)), function(row) {
+    models <- trimws(strsplit(as.character(previous_version_results$models_to_run[[row]]), "---", fixed = TRUE)[[1]])
+    value <- as.character(previous_version_results$seasonal_period[[row]])
+    seasonal <- if (is.na(value) || identical(toupper(trimws(value)), "NULL")) {
+      "NULL"
+    } else {
+      suppressWarnings(as.numeric(strsplit(value, "---", fixed = TRUE)[[1]]))
+    }
+    if (!identical(seasonal, "NULL") && anyNA(seasonal)) {
+      return(FALSE)
+    }
+    seasonal_settings_break_limit(models, seasonal, date_type, seasonal_period_limit)
+  }, logical(1))
+  previous_version_results[!breaks, , drop = FALSE]
+}
+
+#' Check whether the cadence's default seasonal periods break the limit
+#'
+#' A `seasonal_period` of `"NULL"` gives stlm-arima and stlm-ets the cadence
+#' defaults from [get_seasonal_periods()] (12, 6 and 3 for monthly data). On a
+#' short training window the longest default leaves fewer than two full
+#' cycles, so both models fail on every validation split. Only a proposal whose
+#' models are all STL models then fails as a whole: in a mixed list the other
+#' models still train (the first-run model sweep pairs stlm-arima with
+#' `"NULL"`), and tbats tolerates long periods.
+#'
+#' @param models Every model the run would train.
+#' @param date_type Project date type, or NULL when unknown.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL when unknown.
+#'
+#' @return TRUE when every model is stlm-arima or stlm-ets and a default
+#'   period is at least half of `seasonal_period_limit`; FALSE otherwise,
+#'   including when the date type or limit is unknown.
+#' @noRd
+default_seasonal_periods_break_limit <- function(models, date_type, seasonal_period_limit) {
+  if (is.null(seasonal_period_limit) || length(models) == 0L ||
+    !all(models %in% c("stlm-arima", "stlm-ets")) ||
+    length(date_type) != 1L || is.na(date_type) ||
+    !date_type %in% c("year", "quarter", "month", "week", "day")) {
+    return(FALSE)
+  }
+  any(get_seasonal_periods(date_type) >= seasonal_period_limit / 2)
+}
+
+#' Describe when the default seasonal periods break the limit
+#'
+#' Appended to [seasonal_period_limit_rule()] in the reasoning prompts so the
+#' LLM avoids proposals that [validate_agent_proposal()] would reject.
+#'
+#' @param date_type Project date type, or NULL when unknown.
+#' @param seasonal_period_limit Training periods from
+#'   [agent_seasonal_period_limit()], or NULL when unknown.
+#' @param always_run_models Models every run trains regardless of the
+#'   proposal (the custom path's mandatory custom models).
+#'
+#' @return One sentence with a leading space, when stlm-arima or stlm-ets
+#'   proposed alone (plus `always_run_models`) would be rejected with
+#'   `"NULL"`: `"NULL"` stays valid with any other model, and stlm-arima or
+#'   stlm-ets alone need explicit periods below half the limit. Otherwise `""`.
+#' @noRd
+default_seasonal_period_rule <- function(date_type, seasonal_period_limit, always_run_models = character()) {
+  if (!default_seasonal_periods_break_limit(c(always_run_models, "stlm-arima"), date_type, seasonal_period_limit)) {
+    return("")
+  }
+  # say "NULL" stays valid with other models; otherwise the limit reads as
+  # forbidding "NULL" for every model list
+  paste0(
+    ' "NULL" (defaults ', paste(get_seasonal_periods(date_type), collapse = "---"),
+    ") stays valid when models_to_run includes any model other than stlm-arima and stlm-ets; ",
+    "stlm-arima or stlm-ets alone need explicit periods below ", format(seasonal_period_limit / 2), "."
+  )
+}
+
 #' Generate Finn run inputs for the reasoning LLM
 #'
 #' @param agent_info A list containing agent information including LLMs, project info, and other parameters.
@@ -2401,6 +2690,12 @@ parse_agent_seasonal_period <- function(value) {
 #' @param last_error A character string representing the last error message, or NULL if no errors.
 #' @details Active custom contracts require complete proposals before legacy
 #'   defaults or coercion. Retry history and setting-change budgets are unchanged.
+#'   Local proposals' stlm-arima and stlm-ets seasonal periods must be less
+#'   than half of the training periods from [resolve_seasonal_period_limit()],
+#'   reused across calls when the workflow stored it; longer ones are invalid
+#'   proposals, retried like any other. Earlier-version runs that break the
+#'   limit are left out of the prompt's replay table
+#'   ([drop_replay_runs_beyond_seasonal_limit()]).
 #'
 #' @return A list containing the LLM response and the parsed JSON object.
 #' @noRd
@@ -2434,6 +2729,13 @@ reason_inputs <- function(agent_info,
       total_runs <- reason_history$total_runs
     }
   }
+
+  # local proposals are checked against the seasonal-period limit; runs from
+  # earlier versions that break it are not offered for replay
+  seasonal_period_limit <- if (!is.null(combo)) resolve_seasonal_period_limit(agent_info) else NULL
+  previous_version_results <- drop_replay_runs_beyond_seasonal_limit(
+    previous_version_results, project_info$date_type, seasonal_period_limit
+  )
 
   if (is.data.frame(previous_run_results) && nrow(previous_run_results) > 0) {
     best_mape <- previous_run_results %>%
@@ -2552,7 +2854,7 @@ reason_inputs <- function(agent_info,
   # force specific inputs if single time series
   if (!is.null(agent_info$custom_agent_contract)) {
     input_list <- validate_agent_custom_proposal(input_list, agent_info$custom_agent_contract, combo,
-      agent_info$custom_foundation_suffix %||% "")
+      agent_info$custom_foundation_suffix %||% "", seasonal_period_limit = seasonal_period_limit)
   } else {
   if (!is.null(combo)) {
     input_list$forecast_approach <- "bottoms_up"
@@ -2625,7 +2927,8 @@ reason_inputs <- function(agent_info,
     input_list = input_list,
     agent_info = agent_info,
     combo = combo,
-    available_models = get_available_agent_models(combo, fm_suffix)
+    available_models = get_available_agent_models(combo, fm_suffix),
+    seasonal_period_limit = seasonal_period_limit
   )
   }
 
@@ -4636,7 +4939,10 @@ null_converter <- function(x) {
 #'
 #' @return A character string containing the system prompt for the agent.
 #'   Custom enrollment uses a separate constrained prompt with source-free
-#'   candidate metadata; the legacy model/default prompt is unchanged.
+#'   candidate metadata; the legacy model/default prompt is unchanged. The local
+#'   prompt's rule 8-J states the seasonal-period limit that [reason_inputs()]
+#'   enforces ([seasonal_period_limit_rule()]), plus
+#'   [default_seasonal_period_rule()] when the cadence defaults break it.
 #' @noRd
 iterate_forecast_system_prompt <- function(agent_info,
                                            combo = NULL,
@@ -4873,6 +5179,7 @@ iterate_forecast_system_prompt <- function(agent_info,
           8-G.  There can only be at most 3 seasonal periods, separated by "---". If you select more than 3, you MUST ABORT.
           8-H.  Seasonal period inputs ONLY apply to these models: "stlm-arima", "stlm-ets", "tbats". IF you are not using these models, you MUST NOT select any seasonal periods.
           8-I.  Every seasonal period MUST be a unique, finite numeric value greater than 1. You MUST NOT use 1 in any position.
+          8-J.  <<seasonal_limit_rule>>
       9.  FULL MODEL SWEEP RULES
           9-A.  IF run_count == 0 -> models_to_run = "<<models_rule_10a>>"
           9-B.  IF run_count > 0 AND *Step D is complete* -> models_to_run = "<<models_rule_10b>>"
@@ -4913,6 +5220,7 @@ iterate_forecast_system_prompt <- function(agent_info,
           14-B. IF that set has already been tried in the current version AND run_count < 4, choose the next best run, and so on.
           14-C. AFTER following 14-A AND 14-B, you MUST follow the decision tree below to propose a new set of parameters.
           14-D. Using the full input set from a previous run counts as ONE parameter change.
+          14-E. Previous-version runs whose seasonal settings break rule 8-J are left out of PREVIOUS AGENT VERSION RESULTS. Replay the best run listed there; IF none is listed, skip 14-A and 14-B.
       15. An example value of "NULL|var1---var2" means YOU MUST either
           include "NULL" or a list of variables separated by "---". NOT both.
       16. DECISION TREE RULES
@@ -4976,6 +5284,10 @@ iterate_forecast_system_prompt <- function(agent_info,
       rolling_default = rolling_default,
       recipe_default = recipe_default,
       seasonal_period_default = seasonal_period_default,
+      seasonal_limit_rule = local({
+        limit <- resolve_seasonal_period_limit(agent_info)
+        paste0(seasonal_period_limit_rule(limit), default_seasonal_period_rule(project_info$date_type, limit))
+      }),
       agent_version = agent_info$agent_version,
       models_rule_10a = models_rule_10a,
       models_rule_10b = models_rule_10b,

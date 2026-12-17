@@ -299,6 +299,54 @@ test_that("multistep MARS supports explicit cross-validation pruning", {
   expect_true(all(is.finite(prediction$.pred)))
 })
 
+test_that("multistep svm-poly tunes whole-number polynomial degrees", {
+  spec <- svm_poly_multistep(
+    cost = tune::tune(), degree = tune::tune(),
+    scale_factor = tune::tune(), margin = tune::tune()
+  ) %>%
+    parsnip::set_engine("svm_poly_multistep_horizon")
+
+  # the grid model_hyperparameters() builds for a run
+  set.seed(123)
+  grid <- dials::grid_space_filling(workflows::extract_parameter_set_dials(spec), size = 10)
+
+  expect_true(is.integer(grid$degree))
+  expect_setequal(unique(grid$degree), 1:3)
+})
+
+test_that("multistep svm-poly predicts with the degree kernlab trained", {
+  # Random standardized predictors make many kernel inner products fall below
+  # -1, so with scale 1 and kernlab's offset of 1 the polynomial kernel base is
+  # negative; kernlab trains with an integer degree, and a fractional power of
+  # a negative base is NaN.
+  set.seed(42)
+  rows <- 40
+  dates <- seq(as.Date("2020-01-01"), by = "month", length.out = rows)
+  predictors <- tibble::tibble(
+    Date = dates,
+    Date_index.num = as.numeric(dates),
+    Target_lag1 = stats::rnorm(rows),
+    Target_lag2 = stats::rnorm(rows),
+    Target_lag3 = stats::rnorm(rows)
+  )
+  outcome <- 100 + cumsum(stats::rnorm(rows))
+  # Fit with one polynomial degree. Returns the multistep fit bridge.
+  fit_degree <- function(degree) {
+    svm_poly_multistep_fit_impl(
+      x = predictors, y = outcome, C = 1, degree = degree, scale = 1, epsilon = 0.1,
+      lag_periods = c(1, 2, 3), forecast_horizon = 3
+    )
+  }
+
+  fractional <- fit_degree(2.33)
+  whole <- fit_degree(2)
+  future_rows <- predictors[seq_len(3), , drop = FALSE]
+
+  expect_true(all(is.finite(fractional$data$.fitted)))
+  expect_equal(fractional$data$.fitted, whole$data$.fitted)
+  expect_equal(predict(fractional, future_rows), predict(whole, future_rows))
+})
+
 test_that("multistep lag boundaries cover every supported date frequency", {
   cases <- tibble::tribble(
     ~date_type, ~forecast_horizon, ~expected_lags,

@@ -124,6 +124,154 @@ test_that("untuned validation failure reports the reason tune_grid() reported", 
   )
 })
 
+# A real tune_grid() result for three lasso penalties on three validation splits
+# of one monthly series with two predictors, whose metrics callers remove to
+# simulate candidates that failed some splits. Input: list of the penalties to
+# drop from each split's metrics, and an optional RMSE to give penalty 5 on the
+# splits it keeps. Returns the edited tune result.
+coverage_tune_result <- function(drop = list(), rmse_5 = NULL) {
+  set.seed(1)
+  dates <- seq(as.Date("2020-01-01"), by = "month", length.out = 36)
+  data <- tibble::tibble(Combo = "A", Date = dates, x = stats::rnorm(36), z = stats::rnorm(36))
+  data$Target <- 2 * data$x + stats::rnorm(36)
+  splits <- tibble::tibble(
+    Run_Type = "Validation", Train_Test_ID = c(4, 5, 6),
+    Train_End = dates[c(24, 27, 30)], Test_End = dates[c(27, 30, 33)]
+  )
+  workflow <- workflows::workflow() %>%
+    workflows::add_recipe(recipes::recipe(Target ~ x + z, data = data)) %>%
+    workflows::add_model(parsnip::linear_reg(penalty = tune::tune(), mixture = 1) %>% parsnip::set_engine("glmnet"))
+  result <- tune::tune_grid(workflow,
+    resamples = create_splits(data, splits), grid = tibble::tibble(penalty = c(0.001, 0.1, 5)),
+    metrics = model_tuning_metrics()
+  ) %>%
+    suppressMessages() %>%
+    suppressWarnings()
+  metrics <- result$.metrics
+  for (i in seq_along(metrics)) {
+    if (!is.null(rmse_5)) metrics[[i]]$.estimate[metrics[[i]]$penalty == 5] <- rmse_5
+    metrics[[i]] <- metrics[[i]][!metrics[[i]]$penalty %in% drop[[as.character(i)]], ]
+  }
+  result$.metrics <- metrics
+  result
+}
+
+test_that("hyperparameter selection prefers candidates that scored on every validation split", {
+  # penalty 5 scored only on the last split, with the lowest RMSE of all
+  partial <- coverage_tune_result(drop = list("1" = 5, "2" = 5), rmse_5 = 0.01)
+  expect_identical(tune::select_best(partial, metric = "rmse")$penalty, 5)
+
+  summary <- tune::collect_metrics(partial)
+  complete <- summary[summary$n == 3, ]
+  best <- select_best_rmse(partial, "glmnet")
+  expect_identical(best$penalty, complete$penalty[which.min(complete$mean)])
+  expect_named(best, c("penalty", ".config"))
+})
+
+test_that("hyperparameter selection without a complete candidate prefers the most covered", {
+  # penalties 0.001 and 0.1 each miss one split; penalty 5 scored on one split only
+  partial <- coverage_tune_result(drop = list("1" = c(0.001, 5), "2" = c(0.1, 5)), rmse_5 = 0.01)
+  summary <- tune::collect_metrics(partial)
+  expect_identical(sort(summary$n), c(1L, 2L, 2L))
+
+  covered <- summary[summary$n == 2, ]
+  expect_identical(
+    select_best_rmse(partial, "glmnet")$penalty,
+    covered$penalty[which.min(covered$mean)]
+  )
+})
+
+test_that("hyperparameter selection is unchanged when every candidate scored on every split", {
+  complete <- coverage_tune_result()
+  expect_identical(select_best_rmse(complete, "glmnet"), tune::select_best(complete, metric = "rmse"))
+})
+
+test_that("hyperparameter selection does not count non-finite RMSE as coverage", {
+  # penalty 5 has an infinite RMSE on all three splits; the others scored on one split only
+  infinite <- coverage_tune_result(drop = list("1" = c(0.001, 0.1), "2" = c(0.001, 0.1)), rmse_5 = Inf)
+  summary <- tune::collect_metrics(infinite)
+  expect_identical(summary$n[summary$penalty == 5], 3L)
+  finite <- summary[summary$penalty != 5, ]
+  expect_identical(
+    select_best_rmse(infinite, "glmnet")$penalty,
+    finite$penalty[which.min(finite$mean)]
+  )
+  expect_identical(select_best_rmse(infinite, "glmnet")$penalty, tune::select_best(infinite, metric = "rmse")$penalty)
+})
+
+test_that("a refit without a future forecast names the future split's error", {
+  # Train_Test_ID 1 gets the window whose targets are all missing, so only the
+  # future split's fit fails
+  target <- 100 + seq_len(36)
+  target[1:24] <- NA
+  case <- untuned_case(target)
+  splits <- dplyr::mutate(case$splits, Run_Type = "Back_Test", Train_Test_ID = c(1, 2, 3))
+  resamples <- tune::fit_resamples(case$workflow,
+    resamples = create_splits(case$data, splits), metrics = model_tuning_metrics(),
+    control = tune::control_resamples(save_pred = TRUE)
+  ) %>%
+    suppressMessages() %>%
+    suppressWarnings()
+  expect_setequal(as.numeric(collect_resample_predictions(resamples, "lm")$id), c(2, 3))
+
+  notes <- tune::collect_notes(resamples)
+  future_note <- notes$note[notes$id == "1" & notes$type == "error"][[1]]
+  expect_identical(
+    missing_future_forecast_message(resamples),
+    paste0("model is missing future forecast: ", future_note)
+  )
+  expect_identical(missing_future_forecast_message(NULL), "model is missing future forecast")
+})
+
+test_that("ensembles record why every ensemble model failed", {
+  skip_on_cran()
+  skip_if_not_installed("glmnet")
+  set.seed(7)
+  index <- seq_len(48)
+  info <- set_run_info(
+    project_name = "ensemble-failures", run_name = "test", path = withr::local_tempdir(),
+    data_output = "csv", object_output = "rds", add_unique_id = FALSE
+  )
+  prep_data(info,
+    data.frame(
+      Date = seq(as.Date("2018-01-01"), by = "month", length.out = 48), id = "A",
+      value = 100 + 2 * index + stats::rnorm(48, sd = 4)
+    ),
+    combo_variables = "id", target_variable = "value", date_type = "month",
+    forecast_horizon = 2, recipes_to_run = "R1", stationary = FALSE, box_cox = FALSE,
+    clean_missing_values = FALSE, clean_outliers = FALSE
+  )
+  prep_models(info,
+    models_to_run = c("meanf", "glmnet"), run_ensemble_models = TRUE,
+    back_test_scenarios = 3, num_hyperparameters = 1, pca = FALSE
+  )
+  train_models(info, run_global_models = FALSE, negative_forecast = TRUE)
+
+  # every ensemble model fails to tune; the series' failure reason reaches the
+  # completion note, which names only models from models_to_run
+  testthat::local_mocked_bindings(
+    tune_grid = function(...) stop("synthetic ensemble tuning failure"),
+    .package = "tune"
+  )
+
+  text <- paste(testthat::capture_messages(ensemble_models(info)), collapse = "")
+  expect_match(text, "Not all time series were completed", fixed = TRUE)
+  expect_match(
+    text,
+    "Every ensemble model failed for 1 of them; the first: All models failed to train:",
+    fixed = TRUE
+  )
+  expect_match(text, "- glmnet (ensemble): synthetic ensemble tuning failure", fixed = TRUE)
+  expect_false(grepl("xgboost (ensemble)", text, fixed = TRUE))
+  two <- c("glmnet (ensemble): synthetic ensemble tuning failure", "xgboost (ensemble): another failure")
+  expect_identical(
+    all_models_failed_message(two),
+    paste0("All models failed to train:\n- ", two[[1]], "\n- ", two[[2]])
+  )
+  expect_identical(all_models_failed_message(character()), "All models failed to train")
+  expect_length(list.files(fs::path(info$path, "forecasts"), pattern = "ensemble_models"), 0L)
+})
+
 test_that("only multistep xgboost workflows are marked as discarded fits", {
   data <- tibble::tibble(
     Date = seq(as.Date("2020-01-01"), by = "month", length.out = 12),

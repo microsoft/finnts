@@ -302,6 +302,73 @@ test_that("custom candidates are mandatory without constraining built-in preproc
   expect_true(result$clean_missing_values)
 })
 
+test_that("custom Agent proposals apply the seasonal-period limit", {
+  fixture <- agent_custom_fixture()
+  contract <- resolve_agent_custom_models(fixture$info, c("business_mean", "stlm-arima"),
+    list(business_mean = fixture$model))
+  proposal <- agent_custom_proposal(models_to_run = "stlm-arima", seasonal_period = "17")
+
+  expect_equal(validate_agent_custom_proposal(proposal, contract, "combo-hash")$seasonal_period, 17)
+  expect_error(
+    validate_agent_custom_proposal(proposal, contract, "combo-hash", seasonal_period_limit = 32L),
+    "less than 16, half of the 32 periods",
+    class = "finnts_reason_proposal_invalid"
+  )
+
+  # With 23 training periods the monthly default 12 is too long for STL models,
+  # but Finn always adds a local custom model, so stlm-arima is never alone.
+  testthat::local_mocked_bindings(
+    load_eda_results = function(...) data.frame(Analysis = "No EDA needed for this test."),
+    .package = "finnts"
+  )
+  null_proposal <- agent_custom_proposal(models_to_run = "stlm-arima")
+  prompt_info <- list(custom_agent_contract = contract, custom_foundation_suffix = "", seasonal_period_limit = 23L)
+  expect_identical(
+    validate_agent_custom_proposal(null_proposal, contract, "combo-hash", seasonal_period_limit = 23L)$seasonal_period,
+    "NULL"
+  )
+  expect_false(grepl("stays valid when models_to_run", agent_custom_prompt(prompt_info, "combo-hash", 0.1), fixed = TRUE))
+
+  global_only <- agent_custom_fixture(modes = "global")
+  global_contract <- resolve_agent_custom_models(global_only$info, c("business_mean", "stlm-arima"),
+    list(business_mean = global_only$model))
+  expect_error(
+    validate_agent_custom_proposal(null_proposal, global_contract, "combo-hash", seasonal_period_limit = 23L),
+    "'NULL' uses the default periods 12---6---3",
+    class = "finnts_reason_proposal_invalid"
+  )
+  prompt_info$custom_agent_contract <- global_contract
+  expect_match(
+    agent_custom_prompt(prompt_info, "combo-hash", 0.1),
+    paste0("\"NULL\" (defaults 12---6---3) stays valid when models_to_run includes any model other than ",
+      "stlm-arima and stlm-ets; stlm-arima or stlm-ets alone need explicit periods below 11.5."),
+    fixed = TRUE
+  )
+})
+
+test_that("custom reasoning checks proposals against the stored seasonal-period limit", {
+  fixture <- agent_custom_fixture(modes = "global")
+  contract <- resolve_agent_custom_models(fixture$info, c("business_mean", "stlm-arima"),
+    list(business_mean = fixture$model))
+  response <- jsonlite::toJSON(agent_custom_proposal(models_to_run = "stlm-arima"), auto_unbox = TRUE)
+  info <- list(
+    llm = list(chat = function(...) response), custom_agent_contract = contract,
+    custom_foundation_suffix = "", seasonal_period_limit = 23L, agent_version = 1
+  )
+  # Run one local reasoning call. Input: Agent metadata. Returns the validated proposal.
+  reason <- function(info) {
+    reason_inputs(info, "combo-hash", 0.1,
+      previous_run_results = "No Previous Runs", previous_version_results = "No Previous Runs", total_runs = 1
+    )
+  }
+
+  # stlm-arima alone with the monthly defaults cannot fit 23 training periods
+  expect_error(reason(info), "'NULL' uses the default periods 12---6---3", class = "finnts_reason_proposal_invalid")
+  # an unknown limit skips the check
+  info$seasonal_period_limit <- NA_integer_
+  expect_identical(reason(info)$seasonal_period, "NULL")
+})
+
 test_that("custom Agent recipes add C1 only for selected custom models and survive submission", {
   fixture <- agent_custom_fixture(predictors = "Driver")
   contract <- resolve_agent_custom_models(fixture$info, c("business_mean", "arima"), list(business_mean = fixture$model))

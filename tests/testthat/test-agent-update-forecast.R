@@ -1598,3 +1598,74 @@ test_that("analyze_results uses finalized previous versions", {
 
   expect_equal(analyze_results(agent_info), 100)
 })
+
+test_that("multistep svm-poly updates to a shorter horizon forecast the future split", {
+  skip_on_cran()
+  # One monthly series; its previous run forecast 8 months and the update 7, as
+  # when a fixed fiscal-year end draws nearer. The saved fit holds a fractional
+  # polynomial degree, as grids from earlier versions did.
+  set.seed(11)
+  index <- seq_len(48)
+  input <- data.frame(
+    Date = seq(as.Date("2021-01-01"), by = "month", length.out = 48), id = "A",
+    value = 500 + 4 * index + 40 * sin(2 * pi * index / 12) + stats::rnorm(48, sd = 15)
+  )
+  path <- withr::local_tempdir()
+  # Prepare one multistep R1 run of the series. Returns its run info.
+  prepare <- function(run_name, horizon) {
+    info <- set_run_info(
+      project_name = "svm-update", run_name = run_name, path = path,
+      data_output = "csv", object_output = "rds", add_unique_id = FALSE
+    )
+    prep_data(info, input,
+      combo_variables = "id", target_variable = "value", date_type = "month",
+      forecast_horizon = horizon, recipes_to_run = "R1", multistep_horizon = TRUE,
+      stationary = FALSE, box_cox = FALSE, clean_missing_values = FALSE, clean_outliers = FALSE
+    )
+    info
+  }
+
+  previous <- prepare("previous", 8)
+  previous_r1 <- read_exact_artifact(previous,
+    local_artifact_path(previous, "prep_data", "-R1", hash_data("A")),
+    return_type = "df"
+  ) %>%
+    adjust_combo_column()
+  # finnts' builder, not parsnip::svm_poly()
+  saved <- finnts:::svm_poly(previous_r1,
+    pca = FALSE, multistep = TRUE, horizon = 8, external_regressors = NULL, frequency = 12
+  ) %>%
+    tune::finalize_workflow(tibble::tibble(cost = 1, degree = 2.33, scale_factor = 1, margin = 0.1)) %>%
+    generics::fit(tidyr::drop_na(previous_r1, Target))
+
+  current <- prepare("current", 7)
+  prep_models(current,
+    models_to_run = "svm-poly", run_ensemble_models = FALSE, pca = FALSE, num_hyperparameters = 1
+  )
+  prepared <- get_prepped_models(current)
+  splits <- prepared %>%
+    dplyr::filter(Type == "Train_Test_Splits") %>%
+    dplyr::select(Data) %>%
+    tidyr::unnest(Data)
+  parameters <- prepared %>%
+    dplyr::filter(Type == "Model_Hyperparameters") %>%
+    dplyr::select(Data) %>%
+    tidyr::unnest(Data)
+  previous_log <- read_selection_file(current, "logs")
+  # values train_models() logs for the predecessor
+  previous_log$forecast_horizon <- 8
+  previous_log$feature_selection <- FALSE
+  previous_log$negative_forecast <- FALSE
+  trained <- tibble::tibble(
+    Model_ID = "svm-poly--local--R1", Model_Name = "svm-poly", Model_Type = "local",
+    Recipe_ID = "R1", Model_Fit = list(saved)
+  )
+
+  refit <- fit_models(current, "A", tibble::tibble(), trained, splits, parameters,
+    previous_log, 7, FALSE, 1, FALSE)
+
+  forecast <- refit$Forecast_Tbl[[1]]
+  future <- forecast[forecast$Train_Test_ID == 1, , drop = FALSE]
+  expect_equal(nrow(future), 7)
+  expect_true(all(is.finite(future$Forecast)))
+})

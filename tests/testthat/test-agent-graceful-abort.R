@@ -501,6 +501,346 @@ test_that("all LLM-controlled fields are validated before submission", {
   expect_match(conditionMessage(global_recipe_error), "must prepare R1", fixed = TRUE)
 })
 
+# Agent metadata with 41 months of monthly history and a 7-month horizon, whose
+# most recent validation split trains on 32 months.
+seasonal_limit_agent_info <- function() {
+  utils::modifyList(make_graceful_abort_agent_info(), list(
+    hist_start_date = as.Date("2023-07-01"),
+    hist_end_date = as.Date("2026-11-01"),
+    forecast_horizon = 7
+  ))
+}
+
+test_that("the seasonal-period limit comes from the most recent validation split", {
+  agent_info <- seasonal_limit_agent_info()
+  expect_identical(agent_seasonal_period_limit(agent_info), 32L)
+
+  # reloaded Agent metadata holds dates as text
+  agent_info$hist_end_date <- "2026-11-01"
+  expect_identical(agent_seasonal_period_limit(agent_info), 32L)
+
+  agent_info$hist_start_date <- NULL
+  expect_null(agent_seasonal_period_limit(agent_info))
+})
+
+test_that("seasonal periods must leave two full cycles in the training window", {
+  agent_info <- seasonal_limit_agent_info()
+  # Validate one local proposal. Returns the validated input list.
+  validate <- function(seasonal_period, models_to_run = "stlm-arima", limit = 32L) {
+    validate_agent_proposal(
+      jsonlite::fromJSON(make_agent_response(seasonal_period = seasonal_period, models_to_run = models_to_run)),
+      agent_info = agent_info,
+      combo = "combo-hash",
+      available_models = c("arima", "ets", "stlm-arima", "tbats"),
+      seasonal_period_limit = limit
+    )
+  }
+
+  for (periods in c("16", "17", "18", "12---6---17")) {
+    error <- tryCatch(validate(periods), error = identity)
+    expect_s3_class(error, "finnts_reason_proposal_invalid")
+    expect_identical(error$field, "seasonal_period")
+    expect_match(conditionMessage(error), "less than 16, half of the 32 periods", fixed = TRUE)
+  }
+  # the limit binds stlm-arima and stlm-ets, even beside tbats; tbats alone may use longer periods
+  expect_s3_class(
+    tryCatch(validate("17", models_to_run = "stlm-arima---tbats"), error = identity),
+    "finnts_reason_proposal_invalid"
+  )
+  expect_equal(validate("17", models_to_run = "tbats")$seasonal_period, 17)
+  expect_equal(validate("17", models_to_run = "arima---tbats")$seasonal_period, 17)
+
+  expect_equal(validate("15")$seasonal_period, 15)
+  expect_equal(validate("12---6")$seasonal_period, c(12, 6))
+  expect_identical(validate("NULL")$seasonal_period, "NULL")
+  expect_equal(validate("17", limit = NULL)$seasonal_period, 17)
+})
+
+test_that("tbats fits a period the stlm models cannot, so only stlm models are limited", {
+  skip_on_cran()
+  set.seed(5)
+  dates <- seq(as.Date("2020-01-01"), by = "month", length.out = 31)
+  index <- seq_along(dates)
+  data <- tibble::tibble(Combo = "A", Date = dates,
+    Target = 200 + 2 * index + 20 * sin(2 * pi * index / 12) + stats::rnorm(31, sd = 3))
+  train <- data[1:24, ]
+  # 24 training periods: period 12 leaves exactly two cycles, which STL rejects
+  expect_error(suppressWarnings(generics::fit(stlm_arima(train, 12), train)))
+  tbats_fit <- suppressWarnings(generics::fit(tbats(train, 12), train))
+  expect_true(all(is.finite(stats::predict(tbats_fit, data[25:31, ])$.pred)))
+
+  info <- seasonal_limit_agent_info()
+  proposal <- function(models) jsonlite::fromJSON(make_agent_response(seasonal_period = "12", models_to_run = models))
+  expect_equal(validate_agent_proposal(proposal("tbats"), info, "combo-hash", c("tbats", "stlm-arima"),
+    seasonal_period_limit = 24L)$seasonal_period, 12)
+  expect_error(validate_agent_proposal(proposal("stlm-arima"), info, "combo-hash", c("tbats", "stlm-arima"),
+    seasonal_period_limit = 24L), class = "finnts_reason_proposal_invalid")
+})
+
+# Agent metadata whose 17 one-month back-tests leave 23 training periods in
+# the most recent validation split, so the monthly default period 12 is too long.
+short_window_agent_info <- function() {
+  utils::modifyList(seasonal_limit_agent_info(), list(back_test_scenarios = 17, back_test_spacing = 1))
+}
+
+test_that("STL models proposed alone cannot keep default periods that break the limit", {
+  agent_info <- short_window_agent_info()
+  expect_identical(agent_seasonal_period_limit(agent_info), 23L)
+  expect_identical(agent_seasonal_period_limit(utils::modifyList(agent_info, list(back_test_scenarios = 15))), 25L)
+  # Validate one local proposal. Returns the validated input list.
+  validate <- function(seasonal_period, models_to_run, limit = 23L) {
+    validate_agent_proposal(
+      jsonlite::fromJSON(make_agent_response(seasonal_period = seasonal_period, models_to_run = models_to_run)),
+      agent_info = agent_info,
+      combo = "combo-hash",
+      available_models = list_models(),
+      seasonal_period_limit = limit
+    )
+  }
+
+  for (models in c("stlm-arima", "stlm-ets", "stlm-arima---stlm-ets")) {
+    error <- tryCatch(validate("NULL", models), error = identity)
+    expect_s3_class(error, "finnts_reason_proposal_invalid")
+    expect_identical(error$field, "seasonal_period")
+    expect_match(conditionMessage(error), "'NULL' uses the default periods 12---6---3", fixed = TRUE)
+    expect_match(conditionMessage(error), "Propose explicit periods below 11.5, or add other models to keep 'NULL'.", fixed = TRUE)
+  }
+  # too-long explicit periods suggest 'NULL' only where it would be accepted
+  expect_match(conditionMessage(tryCatch(validate("3---12", "stlm-arima"), error = identity)),
+    "Propose shorter periods, or add other models to keep 'NULL'. Please", fixed = TRUE)
+  expect_match(conditionMessage(tryCatch(validate("12", "arima---stlm-arima"), error = identity)),
+    "Propose shorter periods or 'NULL'.", fixed = TRUE)
+
+  # other models still train, so mixed lists, tbats and the first-run sweep keep "NULL"
+  for (models in c("tbats", "stlm-ets---tbats", "arima---stlm-arima",
+    "arima---meanf---naive---snaive---stlm-arima---tbats---xgboost")) {
+    expect_identical(validate("NULL", models)$seasonal_period, "NULL")
+  }
+  expect_equal(validate("3", "stlm-arima")$seasonal_period, 3)
+  # 25 periods fit the default 12; an unknown limit skips the check
+  expect_identical(validate("NULL", "stlm-arima", limit = 25L)$seasonal_period, "NULL")
+  expect_identical(validate("NULL", "stlm-arima", limit = NULL)$seasonal_period, "NULL")
+})
+
+test_that("local system prompt states the seasonal-period limit", {
+  testthat::local_mocked_bindings(
+    load_eda_results = function(...) "No EDA needed for this test.",
+    get_foundation_model_suffix = function() "",
+    .package = "finnts"
+  )
+
+  prompt <- iterate_forecast_system_prompt(
+    agent_info = seasonal_limit_agent_info(),
+    combo = "combo-hash",
+    weighted_mape_goal = 0.05
+  )
+  expect_match(
+    prompt,
+    paste0(
+      "8-J.  For stlm-arima and stlm-ets, every seasonal period MUST be less than 16, half of the 32 periods ",
+      "models train on in the most recent validation split"
+    ),
+    fixed = TRUE
+  )
+  expect_match(prompt, "are rejected. tbats can use longer periods.", fixed = TRUE)
+  expect_match(prompt, "14-E. Previous-version runs whose seasonal settings break rule 8-J are left out", fixed = TRUE)
+  expect_false(grepl("stays valid when models_to_run", prompt, fixed = TRUE))
+
+  # 23 training periods: the monthly defaults break the limit for STL models alone
+  short <- iterate_forecast_system_prompt(
+    agent_info = short_window_agent_info(),
+    combo = "combo-hash",
+    weighted_mape_goal = 0.05
+  )
+  expect_match(
+    short,
+    paste0(
+      "tbats can use longer periods. \"NULL\" (defaults 12---6---3) stays valid when models_to_run includes any model ",
+      "other than stlm-arima and stlm-ets; stlm-arima or stlm-ets alone need explicit periods below 11.5."
+    ),
+    fixed = TRUE
+  )
+
+  # without a history start date the rule is stated without numbers
+  general <- iterate_forecast_system_prompt(
+    agent_info = make_graceful_abort_agent_info(),
+    combo = "combo-hash",
+    weighted_mape_goal = 0.05
+  )
+  expect_match(general, "8-J.  For stlm-arima and stlm-ets, every seasonal period MUST be less than half of the periods", fixed = TRUE)
+})
+
+test_that("a seasonal period beyond the limit is re-proposed before submission", {
+  agent_info <- seasonal_limit_agent_info()
+  chat <- make_queued_fake_chat(c(
+    make_agent_response(seasonal_period = "17", models_to_run = "stlm-arima"),
+    make_agent_response(seasonal_period = "12---6", models_to_run = "stlm-arima")
+  ))
+  agent_info$llm <- chat
+
+  testthat::local_mocked_bindings(
+    get_foundation_model_suffix = function() "",
+    wait_before_retry = function(...) invisible(NULL),
+    .package = "finnts"
+  )
+
+  context <- list(
+    args = list(
+      agent_info = agent_info,
+      combo = "combo-hash",
+      weighted_mape_goal = 0.05,
+      last_error = NULL,
+      previous_run_results = minimal_reason_history(),
+      total_runs = 1L
+    ),
+    results = list(),
+    attempts = list()
+  )
+  result <- execute_node(
+    list(fn = "reason_inputs", max_retry = 3, retry_mode = "plain"),
+    context,
+    chat
+  )
+
+  expect_true(result$ok)
+  expect_identical(chat$call_count, 2L)
+  expect_match(
+    chat$prompts[[2]],
+    "Invalid proposed seasonal_period: For stlm-arima and stlm-ets, every seasonal period MUST be less than 16",
+    fixed = TRUE
+  )
+  expect_equal(result$ctx$results$reason_inputs$seasonal_period, c(12, 6))
+})
+
+test_that("a new version's first iteration skips previous-version runs beyond the limit", {
+  previous <- dplyr::bind_rows(
+    minimal_reason_history(agent_version = 1, run_number = 1, best_run = "yes", weighted_mape = 0.0123,
+      models_to_run = "stlm-arima", seasonal_period = "17"),
+    minimal_reason_history(agent_version = 1, run_number = 2, best_run = "no", weighted_mape = 0.0456,
+      models_to_run = "arima---tbats", seasonal_period = "17")
+  )
+  agent_info <- seasonal_limit_agent_info()
+  testthat::local_mocked_bindings(get_foundation_model_suffix = function() "", .package = "finnts")
+  # Run one first-iteration reasoning call with a fake LLM replaying the given
+  # models. Inputs: replayed models and the history. Returns the fake chat.
+  first_iteration <- function(models, history) {
+    chat <- make_queued_fake_chat(make_agent_response(models_to_run = models, seasonal_period = "17"))
+    agent_info$llm <- chat
+    agent_info$seasonal_period_limit <- 32L
+    result <- tryCatch(
+      reason_inputs(agent_info, "combo-hash", 0.05, previous_run_results = minimal_reason_history()[0, ],
+        previous_version_results = history, total_runs = 0L),
+      error = identity
+    )
+    list(chat = chat, result = result)
+  }
+
+  # the stlm-arima period-17 run can't train on 32 periods, so it is not offered for replay
+  replay <- first_iteration("arima---tbats", previous)
+  expect_false(grepl("0.0123", replay$chat$prompts[[1]], fixed = TRUE))
+  expect_match(replay$chat$prompts[[1]], "0.0456", fixed = TRUE)
+  expect_equal(replay$result$seasonal_period, 17)
+  # validation is unchanged: replaying the dropped run anyway is still rejected
+  expect_s3_class(first_iteration("stlm-arima", previous)$result, "finnts_reason_proposal_invalid")
+  # with every earlier run beyond the limit, the table is empty
+  only_stl <- first_iteration("arima---tbats", previous[1, ])
+  section <- sub(".*PREVIOUS AGENT VERSION RESULTS-----(.*)-----LAST ERROR.*", "\\1", only_stl$chat$prompts[[1]])
+  expect_identical(trimws(section), "No Previous Runs")
+})
+
+test_that("an STL-only proposal with default periods beyond the limit is re-proposed", {
+  agent_info <- short_window_agent_info()
+  chat <- make_queued_fake_chat(c(
+    make_agent_response(seasonal_period = "NULL", models_to_run = "stlm-arima"),
+    make_agent_response(seasonal_period = "3", models_to_run = "stlm-arima")
+  ))
+  agent_info$llm <- chat
+
+  testthat::local_mocked_bindings(
+    get_foundation_model_suffix = function() "",
+    wait_before_retry = function(...) invisible(NULL),
+    .package = "finnts"
+  )
+
+  context <- list(
+    args = list(
+      agent_info = agent_info,
+      combo = "combo-hash",
+      weighted_mape_goal = 0.05,
+      last_error = NULL,
+      previous_run_results = minimal_reason_history(),
+      total_runs = 1L
+    ),
+    results = list(),
+    attempts = list()
+  )
+  result <- execute_node(
+    list(fn = "reason_inputs", max_retry = 3, retry_mode = "plain"),
+    context,
+    chat
+  )
+
+  expect_true(result$ok)
+  expect_identical(chat$call_count, 2L)
+  expect_match(
+    chat$prompts[[2]],
+    "Invalid proposed seasonal_period: 'NULL' uses the default periods 12---6---3",
+    fixed = TRUE
+  )
+  expect_equal(result$ctx$results$reason_inputs$seasonal_period, 3)
+})
+
+test_that("a local workflow plans the seasonal-period limit once for its prompt and retries", {
+  plan <- plan_train_test_splits
+  calls <- new.env(parent = emptyenv())
+  calls$plan <- 0L
+  calls$finalize <- NULL
+  testthat::local_mocked_bindings(
+    plan_train_test_splits = function(...) {
+      calls$plan <- calls$plan + 1L
+      plan(...)
+    },
+    new_llm_session = function(llm) llm,
+    load_eda_results = function(...) "No EDA needed for this test.",
+    get_foundation_model_suffix = function() "",
+    wait_before_retry = function(...) invisible(NULL),
+    submit_fcst_run = function(...) stop("invalid proposals must not be submitted"),
+    finalize_run = function(...) {
+      calls$finalize <- list(...)
+      "finalized"
+    },
+    .package = "finnts"
+  )
+  # Run one local workflow whose every proposal exceeds the limit.
+  # Input: Agent metadata. Returns the fake chat after the workflow ends.
+  run_local <- function(agent_info) {
+    chat <- make_queued_fake_chat(rep(
+      make_agent_response(seasonal_period = "17", models_to_run = "stlm-arima"), 4
+    ))
+    agent_info$llm <- chat
+    fcst_agent_workflow(
+      agent_info = agent_info, combo = "combo-hash", weighted_mape_goal = 0.05,
+      parallel_processing = NULL, inner_parallel = FALSE, num_cores = 1, max_iter = 2,
+      seed = 123, previous_run_results = minimal_reason_history()
+    )
+    chat
+  }
+
+  chat <- run_local(seasonal_limit_agent_info())
+  expect_identical(chat$call_count, 4L)
+  expect_identical(calls$plan, 1L)
+  expect_match(chat$system_prompt, "MUST be less than 16, half of the 32 periods", fixed = TRUE)
+  expect_match(chat$prompts[[4]], "every seasonal period MUST be less than 16", fixed = TRUE)
+  expect_identical(calls$finalize$completion_reason, "reasoning_exhausted")
+
+  # a limit the caller already stored is reused without planning again
+  calls$plan <- 0L
+  stored <- seasonal_limit_agent_info()
+  stored$seasonal_period_limit <- 32L
+  run_local(stored)
+  expect_identical(calls$plan, 0L)
+})
+
 test_that("global forecast approaches follow outer optimization scope", {
   agent_info <- make_graceful_abort_agent_info()
 
