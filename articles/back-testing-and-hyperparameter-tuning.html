@@ -38,7 +38,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9026</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9027</span>
       </span>
     </div>
 
@@ -140,19 +140,19 @@ calling <code><a href="../reference/get_prepped_models.html">get_prepped_models(
 <pre><code><span><span class="co">#&gt; Loading required package: modeltime</span></span>
 <span><span class="co">#&gt; Finn Submission Info</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Project Name: finnts_fcst</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Run Name: get_prepped_models-20261214T181041Z</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Run Name: get_prepped_models-20261217T202338Z</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Prepping Data</span></span>
 <span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Prepping Data <span style="color: #B2B2B2;">[2.5s]</span></span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Creating Model Workflows</span></span>
-<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Creating Model Workflows <span style="color: #B2B2B2;">[72ms]</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Creating Model Workflows <span style="color: #B2B2B2;">[93ms]</span></span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Creating Model Hyperparameters</span></span>
-<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Creating Model Hyperparameters <span style="color: #B2B2B2;">[634ms]</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Creating Model Hyperparameters <span style="color: #B2B2B2;">[598ms]</span></span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Creating Train Test Splits</span></span>
-<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Creating Train Test Splits <span style="color: #B2B2B2;">[637ms]</span></span></span>
+<span><span class="co">#&gt; <span style="color: #00BB00;">✔</span> Creating Train Test Splits <span style="color: #B2B2B2;">[598ms]</span></span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 31 × 4</span></span></span>
 <span><span class="co">#&gt;    Run_Type        Train_Test_ID Train_End  Test_End  </span></span>
@@ -193,15 +193,17 @@ calling <code><a href="../reference/get_prepped_models.html">get_prepped_models(
 <p>The above outputs allow a Finn user to understand what
 hyperparameters are chosen for tuning and how the model refitting
 process will work. When tuning hyperparameters, Finn uses the
-“Validation” train/test splits, with the final parameters chosen using
-RMSE. For some models like ARIMA that don’t follow a traditional
-hyperparameter tuning process, the model is fit from scratch across all
-train/test splits. After hyperparameters are chosen, the model is refit
-across the “Back_Test” and “Future_Forecast” splits. The “Back_Test”
-splits are the true testing data that will be used when selecting the
-final “Best-Model”. “Ensemble” splits are also created as ensemble
-training data if ensemble models are chosen to run. Ensemble models
-follow a similar tuning process.</p>
+“Validation” train/test splits. The final parameters are the candidate
+with the lowest average RMSE among those that produced a finite RMSE on
+the most validation splits, so a candidate cannot beat another that
+scored on more validation splits. For some models like ARIMA that don’t
+follow a traditional hyperparameter tuning process, the model is fit
+from scratch across all train/test splits. After hyperparameters are
+chosen, the model is refit across the “Back_Test” and “Future_Forecast”
+splits. The “Back_Test” splits are the true testing data that will be
+used when selecting the final “Best-Model”. “Ensemble” splits are also
+created as ensemble training data if ensemble models are chosen to run.
+Ensemble models follow a similar tuning process.</p>
   </div>
 
   <div class="col-md-3 hidden-xs hidden-sm" id="pkgdown-sidebar">

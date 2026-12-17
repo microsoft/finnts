@@ -23,7 +23,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">finnts</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9026</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.7.0.9027</span>
       </span>
     </div>
 
@@ -100,9 +100,9 @@
     </div>
 
     <div class="section level2">
-<h2 class="page-header" data-toc-text="0.7.0.9026" id="finnts-0709026-development-version">finnts 0.7.0.9026 (DEVELOPMENT VERSION)<a class="anchor" aria-label="anchor" href="#finnts-0709026-development-version"></a></h2>
+<h2 class="page-header" data-toc-text="0.7.0.9027" id="finnts-0709027-development-version">finnts 0.7.0.9027 (DEVELOPMENT VERSION)<a class="anchor" aria-label="anchor" href="#finnts-0709027-development-version"></a></h2>
 <div class="section level3">
-<h3 id="improvements-0-7-0-9026">Improvements<a class="anchor" aria-label="anchor" href="#improvements-0-7-0-9026"></a></h3>
+<h3 id="improvements-0-7-0-9027">Improvements<a class="anchor" aria-label="anchor" href="#improvements-0-7-0-9027"></a></h3>
 <ul><li>
 <code><a href="../reference/create_custom_model.html">create_custom_model()</a></code> creates reusable local/global forecasting models from business rules, validated against worked examples.
 <ul><li>Approval is manual in interactive sessions or automatic.</li>
@@ -217,8 +217,32 @@
 </ul></li>
 </ul></div>
 <div class="section level3">
-<h3 id="bug-fixes-0-7-0-9026">Bug Fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-7-0-9026"></a></h3>
-<ul><li>Listing a run’s files in a shared output folder no longer loads every file name in the folder into R.
+<h3 id="bug-fixes-0-7-0-9027">Bug Fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-7-0-9027"></a></h3>
+<ul><li>Multistep <code>svm-poly</code> now tunes its polynomial degree as a whole number from 1 to 3, as the regular <code>svm-poly</code> does.
+<ul><li>Fractional degrees could make it return non-finite forecasts, so the model failed with “model is missing future forecast”.</li>
+<li>Earlier saved fits and grids refit with the degree truncated to a whole number, as kernlab trained them.</li>
+<li>Forecasts of multistep <code>svm-poly</code> runs, including <code><a href="../reference/update_forecast.html">update_forecast()</a></code> refits of earlier fits, can change.</li>
+</ul></li>
+<li>Hyperparameter tuning now picks among candidates with a finite RMSE on the most validation splits, then lowest average RMSE.
+<ul><li>A candidate that failed on most splits could previously win on a few easy ones and then fail its refit.</li>
+<li>Tuned models whose candidates all scored on every split choose the same hyperparameters as before.</li>
+</ul></li>
+<li>Training failures now name their cause.
+<ul><li>“model is missing future forecast” adds the error of the future-forecast split.</li>
+<li>“All models failed to train” lists each model’s error in <code><a href="../reference/train_models.html">train_models()</a></code>.</li>
+<li>If every ensemble model fails for a series, <code><a href="../reference/ensemble_models.html">ensemble_models()</a></code> adds that list to its incomplete-series note.</li>
+</ul></li>
+<li>Agent iterations reject <code>stlm-arima</code> and <code>stlm-ets</code> seasonal periods too long for the training data, and ask for new ones.
+<ul><li>Each period must be less than half of the periods models train on in the most recent validation split.</li>
+<li>
+<code>tbats</code> is not limited; it drops periods it can’t fit and still forecasts.</li>
+<li>
+<code>stlm-arima</code> or <code>stlm-ets</code> proposed alone with default seasonal periods are rejected when a default breaks the limit.</li>
+<li>For example, monthly 12 needs at least 25 training periods. Lists with other models keep the defaults.</li>
+<li>A new version’s first iteration no longer replays earlier runs whose seasonal periods break the limit.</li>
+<li>The reasoning prompt states the limit; longer periods previously failed <code>stlm-arima</code> and <code>stlm-ets</code> on every retry.</li>
+</ul></li>
+<li>Listing a run’s files in a shared output folder no longer loads every file name in the folder into R.
 <ul><li>
 <code><a href="../reference/get_forecast_data.html">get_forecast_data()</a></code> aborted R (“recursive gc invocation”) on a folder of about 650,000 files from earlier runs.</li>
 <li>Run-specific listings now keep only the run’s matching files; the files found are unchanged.</li>
@@ -409,7 +433,7 @@
 <li>Inner parallel pools now start on a free port, so concurrent Spark tasks no longer fail on port clashes.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="breaking-changes-0-7-0-9026">Breaking Changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-7-0-9026"></a></h3>
+<h3 id="breaking-changes-0-7-0-9027">Breaking Changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-7-0-9027"></a></h3>
 <ul><li>Requires R 4.3 and tune 2.0.1 or later; minimum dials, parsnip, recipes, rsample and workflows versions also rise.</li>
 <li>Current CRAN releases of required packages no longer install on older R; for example, modeltime’s xgboost import needs R 4.3.</li>
 <li>Adds <code>future</code>, <code>future.apply</code> and <code>parallelly</code> imports; all were already installed through existing dependencies.</li>
