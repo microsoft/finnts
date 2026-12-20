@@ -62,7 +62,7 @@ To add, rename, or remove a forecasting model, follow the [new-model checklist](
 5. Document every new or modified function, including internal helpers, following the [function documentation contract](.claude/rules/r-package.md#function-documentation). Update roxygen or vignettes when the public API or user workflow changes, then regenerate documentation.
 6. Run the checks required by the selected validation scope and report anything not run.
 
-Keep edits focused. Do not refactor unrelated code, change public APIs without approval, or overwrite user changes in a dirty worktree.
+Keep edits focused. Do not refactor unrelated code, change public APIs without approval (including new arguments on existing exported functions; see `.claude/rules/r-package.md`), or overwrite user changes in a dirty worktree.
 
 For work-item and repository-hosting services, prefer authenticated command-line or API
 tools over browser automation when those tools can retrieve the required information.

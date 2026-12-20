@@ -12,6 +12,7 @@ paths:
 # R Package Rules
 
 - Keep exported functions stable. Ask before introducing a breaking API change, and document an approved breaking change in `NEWS.md`.
+- Never add an argument to an existing exported function, or widen what an existing argument accepts, unless you ask the user directly and the user explicitly approves that specific change. Prefer existing arguments, an internal helper, or a new function, offer those alternatives when you ask, and list every proposed exported-signature change in plans for approval. A general approval of a plan or feature does not cover a signature change it did not name.
 - Follow [AGENTS.md's persisted-data approval gate](../../AGENTS.md#artifact-io) before changing saved columns or values; API approval alone does not authorize a storage-contract change.
 - Prefer small, composable functions and packages already declared in `Depends`, `Imports`, or `Suggests`.
 - Add a package dependency only for a concrete feature when existing dependencies and a small maintainable implementation are inadequate, unsafe, or would recreate substantial mature functionality. Do not add dependencies for bug fixes, documentation, formatting, developer convenience, or trivial helpers, and do not vendor third-party source.
