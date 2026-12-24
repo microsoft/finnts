@@ -18,6 +18,9 @@ cran-comments.md
 ^\.cursor$
 ^AGENTS\.md$
 ^CLAUDE\.md$
+^PRODUCT\.md$
+^DESIGN\.md$
+^\.devcontainer$
 ^skills$
 ^\.vscode$
 ^\.git$
