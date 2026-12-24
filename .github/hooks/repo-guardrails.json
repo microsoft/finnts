@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "python3 .github/hooks/scripts/repo_guard.py preToolUse",
+        "powershell": "python .github/hooks/scripts/repo_guard.py preToolUse",
+        "timeoutSec": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "python3 .github/hooks/scripts/repo_guard.py postToolUse",
+        "powershell": "python .github/hooks/scripts/repo_guard.py postToolUse",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

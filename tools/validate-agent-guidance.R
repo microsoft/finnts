@@ -126,12 +126,19 @@ matches_workspace_file <- function(pattern) {
 required_files <- c(
   "AGENTS.md",
   "CLAUDE.md",
+  "PRODUCT.md",
+  "DESIGN.md",
+  "SECURITY.md",
   "tools/generate-agent-adapters.R",
   "tools/run-r.ps1",
   ".github/agent-guides/architecture-map.md",
   ".github/agent-guides/evaluation-cases.md",
   ".github/agent-guides/validation-matrix.md",
-  ".claude/skills/finnts-validation/SKILL.md"
+  ".github/hooks/repo-guardrails.json",
+  ".github/hooks/scripts/repo_guard.py",
+  ".devcontainer/devcontainer.json",
+  ".claude/skills/finnts-validation/SKILL.md",
+  ".claude/skills/verify/SKILL.md"
 )
 missing_files <- required_files[!file.exists(required_files)]
 if (length(missing_files) > 0) {
@@ -194,15 +201,28 @@ for (rule_name in names(critical_terms)) {
   }
 }
 
-skill_path <- ".claude/skills/finnts-validation/SKILL.md"
-skill_block <- frontmatter(skill_path)
-skill_name <- frontmatter_value(skill_block, "name", skill_path)
-skill_description <- frontmatter_value(skill_block, "description", skill_path)
-if (skill_name != basename(dirname(skill_path))) {
-  fail("Skill name must match its folder: ", basename(dirname(skill_path)), ".")
+skill_paths <- sort(list.files(
+  ".claude/skills",
+  pattern = "^SKILL\\.md$",
+  recursive = TRUE,
+  full.names = TRUE
+))
+if (length(skill_paths) == 0) {
+  fail("No canonical skills found under .claude/skills.")
 }
-if (!grepl("Use when", skill_description, fixed = TRUE) || nchar(skill_description) > 1024) {
-  fail("Skill description must contain 'Use when' and remain at or below 1024 characters.")
+
+skill_names <- character()
+for (skill_path in skill_paths) {
+  skill_block <- frontmatter(skill_path)
+  skill_name <- frontmatter_value(skill_block, "name", skill_path)
+  skill_description <- frontmatter_value(skill_block, "description", skill_path)
+  if (skill_name != basename(dirname(skill_path))) {
+    fail("Skill name must match its folder: ", basename(dirname(skill_path)), ".")
+  }
+  if (!grepl("Use when", skill_description, fixed = TRUE) || nchar(skill_description) > 1024) {
+    fail("Skill description must contain 'Use when' and remain at or below 1024 characters: ", skill_path)
+  }
+  skill_names <- c(skill_names, skill_name)
 }
 
 ignore_lines <- trimws(read_lines(".gitignore"))
@@ -243,12 +263,15 @@ if (length(excluded_package_paths) > 0) {
   fail(".Rbuildignore excludes required package content: ", paste(excluded_package_paths, collapse = ", "))
 }
 
-development_directories <- c(".github", ".claude", ".agents", ".cursor")
-included_directories <- development_directories[
-  !vapply(development_directories, excluded_from_build, logical(1))
+development_paths <- c(
+  ".github", ".claude", ".agents", ".cursor", ".devcontainer",
+  "PRODUCT.md", "DESIGN.md"
+)
+included_paths <- development_paths[
+  !vapply(development_paths, excluded_from_build, logical(1))
 ]
-if (length(included_directories) > 0) {
-  fail(".Rbuildignore must exclude development directories: ", paste(included_directories, collapse = ", "))
+if (length(included_paths) > 0) {
+  fail(".Rbuildignore must exclude development files and directories: ", paste(included_paths, collapse = ", "))
 }
 
 adapter_environment <- new.env(parent = baseenv())
@@ -258,5 +281,6 @@ adapter_environment$check_agent_adapters()
 message(
   "Agent guidance validated: ",
   length(rule_files), " scoped rules, ",
-  length(workspace_files), " workspace files, and skill '", skill_name, "'."
+  length(workspace_files), " workspace files, and skills ",
+  paste(sprintf("'%s'", skill_names), collapse = ", "), "."
 )

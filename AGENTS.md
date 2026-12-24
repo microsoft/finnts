@@ -5,6 +5,7 @@
 - Package: `finnts`, the Microsoft Finance Time Series Forecasting Framework.
 - Purpose: low-code, automated financial time-series preprocessing, modeling, and forecasting for analysts and forecasting practitioners.
 - Non-goals: high-frequency trading, general-purpose visualization, or statistical analysis unrelated to forecasting.
+- Principles: see [PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md), and [SECURITY.md](SECURITY.md) for API stability, explainability, parallel safety, dependency discipline, and security boundaries.
 
 ## Golden Rule
 
@@ -64,10 +65,7 @@ To add, rename, or remove a forecasting model, follow the [new-model checklist](
 
 Keep edits focused. Do not refactor unrelated code, change public APIs without approval, or overwrite user changes in a dirty worktree.
 
-For work-item and repository-hosting services, prefer authenticated command-line or API
-tools over browser automation when those tools can retrieve the required information.
-Keep repository guidance provider-neutral and never record organization names, private
-project identifiers, work-item URLs, or other environment-specific details.
+For work-item and repository-hosting services, prefer authenticated command-line or API tools over browser automation when those tools can retrieve the required information. Keep repository guidance provider-neutral and never record organization names, private project identifiers, work-item URLs, or other environment-specific details.
 
 Keep one current implementation of custom-model logic and helpers. Update it directly without retaining older versions or building compatibility bridges to prior versions.
 

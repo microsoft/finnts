@@ -120,6 +120,7 @@ render_codex_skill <- function(skill_path) {
   while (length(body) > 0 && body[[1]] == "") {
     body <- body[-1]
   }
+  relative_source <- gsub("\\\\", "/", skill_path)
 
   c(
     "---",
@@ -130,28 +131,45 @@ render_codex_skill <- function(skill_path) {
     ),
     "---",
     "",
-    "<!-- Generated from .claude/skills/finnts-validation/SKILL.md. Do not edit directly. -->",
+    paste0("<!-- Generated from ", relative_source, ". Do not edit directly. -->"),
     "",
     body
   )
 }
 
+canonical_skill_paths <- function() {
+  skill_files <- sort(list.files(
+    ".claude/skills",
+    pattern = "^SKILL\\.md$",
+    recursive = TRUE,
+    full.names = TRUE
+  ))
+  skill_files <- gsub("\\\\", "/", skill_files)
+  if (length(skill_files) == 0) {
+    stop("No canonical skills found under .claude/skills.", call. = FALSE)
+  }
+  skill_files
+}
+
 adapter_outputs <- function() {
-  rule_files <- list.files(
+  rule_files <- sort(list.files(
     ".claude/rules",
     pattern = "\\.md$",
     full.names = TRUE
-  )
+  ))
   if (length(rule_files) == 0) {
     stop("No canonical rules found under .claude/rules.", call. = FALSE)
   }
 
   outputs <- list(
-    ".github/copilot-instructions.md" = render_copilot_instructions(),
-    ".agents/skills/finnts-validation/SKILL.md" = render_codex_skill(
-      ".claude/skills/finnts-validation/SKILL.md"
-    )
+    ".github/copilot-instructions.md" = render_copilot_instructions()
   )
+
+  for (skill_file in canonical_skill_paths()) {
+    skill_dir <- basename(dirname(skill_file))
+    outputs[[paste0(".agents/skills/", skill_dir, "/SKILL.md")]] <-
+      render_codex_skill(skill_file)
+  }
 
   for (rule_file in rule_files) {
     stem <- tools::file_path_sans_ext(basename(rule_file))
@@ -181,11 +199,19 @@ generated_adapter_paths <- function() {
       pattern = "\\.mdc$",
       full.names = TRUE
     ),
-    ".agents/skills/finnts-validation/SKILL.md"
+    list.files(
+      ".agents/skills",
+      pattern = "^SKILL\\.md$",
+      recursive = TRUE,
+      full.names = TRUE
+    )
   )
+  candidates <- gsub("\\\\", "/", candidates)
   candidates <- candidates[file.exists(candidates)]
   candidates[vapply(candidates, function(path) {
-    any(grepl("generate-agent-adapters.R", read_utf8_lines(path), fixed = TRUE))
+    lines <- read_utf8_lines(path)
+    any(grepl("generate-agent-adapters.R", lines, fixed = TRUE)) ||
+      any(grepl("Generated from .claude/skills/", lines, fixed = TRUE))
   }, logical(1))]
 }
 
@@ -231,19 +257,21 @@ check_agent_adapters <- function() {
     )
   }
 
-  codex_path <- ".agents/skills/finnts-validation/SKILL.md"
-  codex_fields <- sub(
-    ":.*$",
-    "",
-    yaml_block(codex_path)$frontmatter
-  )
-  unsupported_fields <- setdiff(codex_fields, c("name", "description"))
-  if (length(unsupported_fields) > 0) {
-    stop(
-      codex_path, " contains non-portable frontmatter: ",
-      paste(unsupported_fields, collapse = ", "),
-      call. = FALSE
+  codex_paths <- grep("^\\.agents/skills/.+/SKILL\\.md$", names(outputs), value = TRUE)
+  for (codex_path in codex_paths) {
+    codex_fields <- sub(
+      ":.*$",
+      "",
+      yaml_block(codex_path)$frontmatter
     )
+    unsupported_fields <- setdiff(codex_fields, c("name", "description"))
+    if (length(unsupported_fields) > 0) {
+      stop(
+        codex_path, " contains non-portable frontmatter: ",
+        paste(unsupported_fields, collapse = ", "),
+        call. = FALSE
+      )
+    }
   }
 
   message("Validated ", length(outputs), " generated agent compatibility adapters.")

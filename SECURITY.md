@@ -39,3 +39,10 @@ We prefer all communications to be in English.
 Microsoft follows the principle of [Coordinated Vulnerability Disclosure](https://www.microsoft.com/en-us/msrc/cvd).
 
 <!-- END MICROSOFT SECURITY.MD BLOCK -->
+
+## Package Security Boundaries
+
+- **Credentials and secrets:** Keep LLM, cloud storage, and foundation-model credentials in runtime environment variables rather than source files, logs, or serialized artifacts. Provider keys must never be printed in error messages or embedded in saved model objects, and CRAN test profiles never invoke external endpoints.
+- **Custom-model execution boundary:** Custom models created or run through `finnts` (`create_custom_model()` and custom-model workflows) enforce passive definition validation, SHA-256 `version_id` content integrity, an allowlist restricted to base/recommended R and FinnTS-declared packages, conservative static checks rejecting filesystem/network/shell/`eval`/dynamic-namespace calls, and explicit version-bound `allow_code = TRUE` consent. These checks are defense-in-depth engineering guardrails, **not** an OS sandbox or hard timeout—execute only trusted custom model code.
+- **Copilot CLI and LLM transport isolation:** `chat_copilot()` disables tools, repository instructions, hooks, IDE connections, and persistent CLI sessions, isolating CLI-local state under R's temporary directory without persisting credentials.
+- **Dependency discipline:** Do not add, remove, or move package dependencies in `DESCRIPTION` without explicit maintainer approval; optional engines and integrations remain in `Suggests`.

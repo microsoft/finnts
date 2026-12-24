@@ -1,0 +1,28 @@
+{
+  "name": "finnts (R 4.4)",
+  "image": "ghcr.io/rocker-org/devcontainer/r-ver:4.4",
+  "features": {
+    "ghcr.io/rocker-org/devcontainer-features/r-packages:2": {
+      "packages": "devtools,testthat,roxygen2,rcmdcheck,withr",
+      "installSystemRequirements": true
+    }
+  },
+  "postCreateCommand": "R -q -e 'pak::repo_add(bgreenwell = \"https://bgreenwell.r-universe.dev\"); pak::local_install_dev_deps(upgrade = FALSE)'",
+  "remoteEnv": {
+    "R_KEEP_PKG_SOURCE": "yes",
+    "TESTTHAT_PARALLEL": "true"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "reditorsupport.r",
+        "github.copilot",
+        "github.copilot-chat"
+      ],
+      "settings": {
+        "r.bracketedPaste": true,
+        "r.plot.useHttpgd": true
+      }
+    }
+  }
+}
