@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
 
       - name: Validate agent guidance
         run: Rscript tools/validate-agent-guidance.R
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         with:
           use-public-rspm: true
 
@@ -84,9 +84,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: r-lib/actions/setup-pandoc@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-pandoc@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
 
-      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         with:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
@@ -95,7 +95,7 @@ jobs:
           
       # Linux builds hts 6.0.3 from source, and it no longer compiles against RcppEigen 0.5 (Eigen 5).
       # Keep RcppEigen 0.3.4.0.2 until a newer hts is on CRAN or finnts no longer imports hts.
-      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         if: runner.os != 'macOS'
         with:
           extra-packages: any::rcmdcheck, ${{ runner.os == 'Linux' && 'RcppEigen@0.3.4.0.2, ' || '' }}${{ matrix.config.extra-packages }}
@@ -152,7 +152,7 @@ jobs:
           )
         shell: Rscript {0}
 
-      - uses: r-lib/actions/check-r-package@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/check-r-package@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
 
       - name: Show testthat output
         if: always()
@@ -179,16 +179,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: r-lib/actions/setup-pandoc@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-pandoc@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
 
-      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         with:
           r-version: 'release'
           use-public-rspm: true
 
       # No package cache: cached jobs can hide fresh-install failures, so this job catches them first.
       # The RcppEigen pin matches the R-CMD-check job's hts workaround.
-      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         with:
           cache: false
           extra-packages: any::rcmdcheck, RcppEigen@0.3.4.0.2, vip=?ignore, Boruta=?ignore, corrr=?ignore, ranger=?ignore
@@ -206,7 +206,7 @@ jobs:
           stopifnot(all(!available))
         shell: Rscript {0}
 
-      - uses: r-lib/actions/check-r-package@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: r-lib/actions/check-r-package@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
 
       - name: Show testthat output
         if: always()
