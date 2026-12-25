@@ -20,7 +20,7 @@ expect_detected_membership <- function(data, expected) {
   n <- nrow(combos)
   nodes <- pick_right_hierarchy(combos, variables, expected)
   object <- get_hts(stats::ts(diag(n), frequency = 12), nodes, expected)
-  membership <- t(as.matrix(hts::allts(object)))
+  membership <- t(as.matrix(hierarchy_all_series(object)))
   oracle <- rbind(rep(1, n), diag(n))
   for (variable in variables) {
     for (label in unique(combos[[variable]])) {

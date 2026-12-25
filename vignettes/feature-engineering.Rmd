@@ -41,7 +41,7 @@ Stabilizes the variance in each time series using the [box_cox_vec](https://busi
 
 ## Differencing
 
-Uses the [feasts](https://feasts.tidyverts.org/reference/unitroot_ndiffs.html) package to check if each time series is stationary and applies the differencing required (up to two standard differences with lag one) in order to make the time series stationary. Uses the [diff_vec](https://business-science.github.io/timetk/reference/diff_vec.html) function from the timetk package to do the differencing. This is applied to the target variable and any external regressor before other features are created. Data is undifferenced before training for univariate models like arima, but differenced data is used for all multivariate models. You can control the differencing done within `prep_models()`.
+Uses a KPSS unit root test to check if each time series is stationary and applies the differencing required (up to two standard differences with lag one) in order to make the time series stationary. The test and its decisions are the same as the [feasts](https://feasts.tidyverts.org/reference/unitroot_ndiffs.html) defaults finnts used before version 0.8.0. Uses the [diff_vec](https://business-science.github.io/timetk/reference/diff_vec.html) function from the timetk package to do the differencing. This is applied to the target variable and any external regressor before other features are created. Data is undifferenced before training for univariate models like arima, but differenced data is used for all multivariate models. You can control the differencing done within `prep_models()`.
 
 ## Date Features
 

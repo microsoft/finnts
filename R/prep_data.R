@@ -37,7 +37,8 @@
 #' @param stationary Apply differencing to make data stationary
 #' @param forecast_approach How the forecast is created. The default of 'bottoms_up' trains models for each individual
 #'   time series. Value of 'grouped_hierarchy' creates a grouped time series to forecast at while 'standard_hierarchy' creates
-#'   a more traditional hierarchical time series to forecast, both based on the hts package.
+#'   a more traditional hierarchical time series to forecast. Both reconcile forecasts to the bottom level with weighted
+#'   least squares, the method finnts used from the hts package before version 0.8.0.
 #' @param parallel_processing Default of NULL runs no parallel processing and forecasts each individual time series
 #'   one after another. Value of 'local_machine' leverages all cores on current machine Finn is running on.
 #'   Value of 'spark' runs time series in parallel on a spark cluster in Azure Databricks/Synapse.
@@ -1647,6 +1648,64 @@ apply_box_cox <- function(df) {
   return(list(data = tibble::tibble(final_tbl), diff_info = diff_info))
 }
 
+#' KPSS level-stationarity statistic
+#'
+#' Kwiatkowski, Phillips, Schmidt & Shin (1992) test of level stationarity:
+#' demeaned partial sums scaled by a Bartlett-weighted long-run variance with
+#' the short lag truncation `trunc(4 * (n / 100)^(1/4))`. Missing values are
+#' dropped first.
+#'
+#' @param x numeric series
+#'
+#' @return the statistic; `NaN` when the series is constant or too short to
+#'   estimate a variance. No I/O.
+#' @noRd
+kpss_statistic <- function(x) {
+  x <- as.numeric(stats::na.omit(x))
+  n <- length(x)
+  residuals <- x - mean(x)
+  lags <- trunc(4 * (n / 100)^0.25)
+  variance <- sum(residuals^2) / n
+  for (lag in seq_len(min(lags, n - 1L))) {
+    variance <- variance + 2 / n * (1 - lag / (lags + 1)) *
+      sum(residuals[(lag + 1L):n] * residuals[seq_len(n - lag)])
+  }
+  sum(cumsum(residuals)^2) / (n^2 * variance)
+}
+
+#' Number of differences a series needs to be level stationary
+#'
+#' Applies the KPSS test (see `kpss_statistic()`) to the series and to its
+#' first difference, with p-values interpolated in the published level
+#' critical values (0.347, 0.463, 0.574 and 0.739 for 10%, 5%, 2.5% and 1%)
+#' and bounded to 0.01-0.10. The result is the largest order d in 0-2 whose
+#' series differenced d - 1 times rejects stationarity at `alpha`; a test that
+#' cannot be computed does not reject. Orders whose differenced series is
+#' entirely missing are skipped. This reproduces the differencing orders of
+#' `feasts::unitroot_ndiffs()` defaults, which finnts used before 0.8.0
+#' (checked against recorded feasts 0.5.0 results in test-kpss-ndiffs.R).
+#'
+#' @param x numeric series, possibly with missing values
+#' @param alpha significance level
+#'
+#' @return numeric differencing order (0, 1 or 2); `-Inf` with a warning when
+#'   every order is entirely missing. No I/O.
+#' @noRd
+kpss_ndiffs <- function(x, alpha = 0.05) {
+  # `x` differenced `order` times (0 returns `x`); NAs propagate as in diff().
+  difference <- function(order) if (order == 0) x else diff(x, differences = order)
+  orders <- 0:2
+  orders <- orders[vapply(orders, function(order) !all(is.na(difference(order))), logical(1))]
+  rejects <- vapply(orders[-1] - 1, function(order) {
+    statistic <- kpss_statistic(difference(order))
+    p_value <- stats::approx(c(0.347, 0.463, 0.574, 0.739), c(0.10, 0.05, 0.025, 0.01),
+      xout = statistic, rule = 2
+    )$y
+    p_value < alpha
+  }, logical(1))
+  max(orders[c(TRUE, rejects)], na.rm = TRUE)
+}
+
 
 #' Make data stationary
 #'
@@ -1679,7 +1738,7 @@ make_stationary <- function(df) {
 
       ndiffs <- temp_tbl %>%
         dplyr::pull(Column) %>%
-        feasts::unitroot_ndiffs() %>%
+        kpss_ndiffs() %>%
         as.numeric()
 
       # Handle Target and remember its differencing order

@@ -299,7 +299,7 @@ test_that("custom reconciliation rejects incomplete candidates before publicatio
     expect_length(as.list(written), 0L)
   }
   written <- new.env(parent = emptyenv())
-  local_mocked_bindings(combinef = function(...) stop("Deliberate reconciliation failure"), .package = "hts")
+  local_mocked_bindings(reconcile_hierarchy = function(...) stop("Deliberate reconciliation failure"))
   expect_error(hierarchy_reconcile(fixture, written = written), "Deliberate reconciliation failure")
   expect_length(as.list(written), 0L)
 })
@@ -407,17 +407,16 @@ test_that("custom reconciliation floors near-zero forecasts on local and Spark r
   forecasts <- fixture$forecasts
   index <- which(forecasts$Model_Name == "node_rule")[1:2]
   forecasts$Forecast[index] <- c(0.0005, -0.0005)
-  original_combinef <- hts::combinef
+  original_reconcile <- reconcile_hierarchy
 
-  # Reconcile through one route and return its writes with combinef inputs.
+  # Reconcile through one route and return its writes with reconciliation inputs.
   reconcile_route <- function(...) {
     inputs <- list()
     local_mocked_bindings(
-      combinef = function(fcasts, ...) {
+      reconcile_hierarchy = function(fcasts, ...) {
         inputs[[length(inputs) + 1L]] <<- as.numeric(fcasts)
-        original_combinef(fcasts, ...)
-      },
-      .package = "hts"
+        original_reconcile(fcasts, ...)
+      }
     )
     result <- hierarchy_reconcile(fixture, forecasts, negative_forecast = FALSE, ...)
     list(result = result, inputs = unlist(inputs))

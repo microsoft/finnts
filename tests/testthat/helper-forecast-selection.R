@@ -271,8 +271,8 @@ make_selection_history_recipe <- function(actuals, cleaned = actuals,
     lambda <- transformed$diff_info$Box_Cox_Lambda
   }
   testthat::local_mocked_bindings(
-    unitroot_ndiffs = function(...) difference_order,
-    .package = "feasts"
+    kpss_ndiffs = function(...) difference_order,
+    .package = "finnts"
   )
   transformed <- make_stationary(data)
   data <- transformed$data
@@ -357,11 +357,11 @@ make_pre_reconciliation_case <- function(pathology = "magnitude", placement = "a
   first_group <- (seq_len(series_count) - 1L) %/% group_width + 1L
   second_group <- (seq_len(series_count) - 1L) %% group_width + 1L
   hierarchy <- suppressMessages(if (approach == "standard_hierarchy") {
-    hts::hts(stats::ts(truth), nodes = list(max(first_group), as.integer(tabulate(first_group))))
+    get_hts(stats::ts(truth), list(max(first_group), as.integer(tabulate(first_group))), approach)
   } else {
-    hts::gts(stats::ts(truth), groups = rbind(first_group, second_group))
+    get_hts(stats::ts(truth), rbind(first_group, second_group), approach)
   })
-  all_truth <- hts::allts(hierarchy)
+  all_truth <- hierarchy_all_series(hierarchy)
   source_combos <- sprintf("node-%06d", seq_len(ncol(all_truth)))
   aggregate_count <- ncol(all_truth) - series_count
   affected <- switch(placement, root = 1L, aggregate = 2L, leaf = aggregate_count + 1L,
@@ -416,7 +416,7 @@ make_pre_reconciliation_case <- function(pathology = "magnitude", placement = "a
     siblings = utils::head(original_combos, 2))
   list(forecasts = forecasts, contexts = contexts, history = history, held_out = held_out, splits = splits,
     metadata = list(original_combos = original_combos, hts_combos = source_combos,
-      nodes = if (approach == "standard_hierarchy") hts::get_nodes(hierarchy) else hts::get_groups(hierarchy)),
+      nodes = get_hts_nodes(hierarchy, approach)),
     run_info = list(project_name = "paired-selection", run_name = "synthetic", data_output = "csv", object_output = "rds"),
     approach = approach, negative_forecast = shape == "signed", pathology = pathology, placement = placement,
     horizon = horizon, history_size = history_size, affected_bottoms = affected_bottoms)
@@ -551,14 +551,14 @@ make_reconciled_selection_fixture <- function(approach = "standard_hierarchy", d
   original_combos <- paste0("series-", seq_along(values))
   bottom <- matrix(rep(values, each = 36), nrow = 36, dimnames = list(NULL, original_combos))
   hierarchy <- if (approach == "standard_hierarchy") {
-    hts::hts(stats::ts(bottom), nodes = list(2L, c(2L, 2L)))
+    get_hts(stats::ts(bottom), list(2L, c(2L, 2L)), approach)
   } else {
-    hts::gts(stats::ts(bottom), groups = rbind(c(1L, 1L, 2L, 2L), c(1L, 2L, 1L, 2L)))
+    get_hts(stats::ts(bottom), rbind(c(1L, 1L, 2L, 2L), c(1L, 2L, 1L, 2L)), approach) %>% suppressMessages()
   }
-  all_values <- hts::allts(hierarchy)
+  all_values <- hierarchy_all_series(hierarchy)
   stored_combos <- paste0("stored-", seq_len(ncol(all_values)))
   metadata <- list(original_combos = original_combos, hts_combos = stored_combos,
-    nodes = if (approach == "standard_hierarchy") hts::get_nodes(hierarchy) else hts::get_groups(hierarchy))
+    nodes = get_hts_nodes(hierarchy, approach))
   contexts <- lapply(values, function(value) {
     fixture <- make_selection_case(actuals = rep(value, 36),
       futures = list(accurate = rep(3 * value, 6), safe = rep(value, 6)), date_type = date_type)

@@ -510,7 +510,7 @@ par_start <- function(run_info,
 
   # packages to export to cluster
   base_packages <- c(
-    "tibble", "dplyr", "timetk", "hts", "tidyselect", "stringr", "foreach",
+    "tibble", "dplyr", "timetk", "tidyselect", "stringr", "foreach",
     "doParallel", "parallel", "lubridate", "parsnip", "tune", "dials", "workflows",
     "Cubist", "earth", "glmnet", "kernlab", "purrr",
     "recipes", "rules", "modeltime", "fs", "digest", "tidyr",
@@ -518,7 +518,7 @@ par_start <- function(run_info,
   )
 
   parallel_packages <- c(
-    "hts", "magrittr", "methods", "base", "rsample"
+    "magrittr", "methods", "base", "rsample"
   )
 
   add_packages <- NULL

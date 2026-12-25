@@ -131,7 +131,7 @@ Explicitly reviewed custom hierarchy runs allow \code{average_models} and requir
 native weekly output (\code{weekly_to_daily = FALSE} for weekly data).
 Every enrolled candidate must have complete finite node/fold/date coverage
 before reconciliation. No missing-node substitution or silent candidate
-omission is permitted. Existing hts weighting and selection remain unchanged;
+omission is permitted. Existing reconciliation weighting and selection remain unchanged;
 reconciliation may adjust base forecasts before bottom-level publication.
 Eligibility comes from the shared requested mixed pool, not the winners:
 custom models may win at every node. Custom aliases and full version IDs

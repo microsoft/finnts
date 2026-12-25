@@ -30,7 +30,7 @@ utils::globalVariables(c(
   "Sort_Order", "run_id", "date_type", "file_path", "models_to_run", "underscore_count",
   "max_iterations", "run_complete", "has_best", "fold_count", "actual_ids", "missing_ids",
   ".finnts_row", ".finnts_horizon", ".finnts_combo", ".finnts_date", "chunk", "job", "best_rows",
-  "expected_key"
+  "expected_key", "item"
 ))
 
 #' @importFrom magrittr %>%

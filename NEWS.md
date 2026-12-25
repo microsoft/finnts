@@ -1,4 +1,11 @@
-# finnts 0.7.0.9027 (DEVELOPMENT VERSION)
+# finnts 0.8.0
+
+## Dependency Changes
+
+- finnts no longer depends on `hts`, which fails CRAN checks, or `feasts`; hierarchy code is now built in.
+  - Series names, saved hierarchy files and prepared data are unchanged, so existing projects keep working.
+  - Reconciled forecasts match `hts`, except for the `hts` defects fixed below.
+  - Differencing uses the same KPSS test and decisions as before.
 
 ## Improvements
 
@@ -89,6 +96,11 @@
 
 ## Bug Fixes
 
+- Nonnegative reconciliation keeps its weights when only one bottom series stays above zero in a period.
+  - `hts` used unweighted values there, which gave less accurate reconciled forecasts.
+- Grouped hierarchies whose combo columns are all numeric now reconcile instead of failing or mixing up group forecasts.
+- Standard hierarchies with a single combo column now reconcile instead of failing.
+- Reconciliation is more numerically accurate when reconciliation weights differ by many orders of magnitude.
 - Multistep `svm-poly` now tunes its polynomial degree as a whole number from 1 to 3, as the regular `svm-poly` does.
   - Fractional degrees could make it return non-finite forecasts, so the model failed with "model is missing future forecast".
   - Earlier saved fits and grids refit with the degree truncated to a whole number, as kernlab trained them.
@@ -276,7 +288,7 @@
   -   Adds `future`, `future.apply` and `parallelly` imports; all were already installed through existing dependencies.
   -   Forecasts may shift once when upgrading from tune 1.x, because tune 2.x seeds resampling differently.
   -   Upgrade Spark cluster libraries to these versions before installing this finnts version.
--   Custom models may declare `future`, `future.apply` and `parallelly`, but no longer `plyr` or `gtools`; re-register any that did.
+-   Custom models may declare `future`, `future.apply` and `parallelly`, but no longer `plyr`, `gtools`, `hts` or `feasts`; re-register any that did.
 
 # finnts 0.7.0
 

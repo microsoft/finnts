@@ -6,6 +6,22 @@ check_exist <- function(to_check, ret) {
   }
 }
 
+# Yearly hierarchical input: each bottom series alternates one unit around its
+# own level, in phase, so the historical mean forecasts every node better than
+# the last value. `combos` holds one row per bottom series; returns one row per
+# series and year with the combo columns, `Date` (1 July) and `value`.
+zigzag_hierarchy_data <- function(combos, years) {
+  dplyr::bind_rows(lapply(seq_len(nrow(combos)), function(i) {
+    dplyr::bind_cols(
+      combos[rep(i, length(years)), , drop = FALSE],
+      tibble::tibble(
+        Date = as.Date(paste0(years, "-07-01")),
+        value = 10 * i + 20 + ifelse(seq_along(years) %% 2 == 0, 1, -1)
+      )
+    )
+  }))
+}
+
 # * bottoms up forecast ----
 
 # Basic forecast to test various parts
@@ -146,16 +162,10 @@ target_variable <- "value"
 combo_variables <- c("ID1", "id")
 models_to_run <- c("meanf", "snaive")
 
-inp_data <- hts::allts(hts::htseg1) %>%
-  timetk::tk_tbl() %>%
-  dplyr::mutate(Date = as.Date(paste0(index, "-07-01"))) %>%
-  tidyr::pivot_longer(-c("index", "Date"), names_to = "id") %>%
-  dplyr::filter(
-    id != "Total",
-    id != "A",
-    id != "B"
-  ) %>%
-  tidyr::separate(id, sep = 1, into = c("ID1", "ID2"), remove = FALSE)
+inp_data <- zigzag_hierarchy_data(
+  tibble::tibble(ID1 = c("A", "A", "A", "B", "B"), id = c("AA", "AB", "AC", "BA", "BB")),
+  1992:2007
+)
 
 inp_data_combos <- inp_data %>%
   dplyr::mutate(Combo = paste0(ID1, id))
@@ -251,17 +261,10 @@ target_variable <- "value"
 combo_variables <- c("State", "Sex")
 models_to_run <- c("meanf", "snaive")
 
-inp_data <- hts::infantgts %>%
-  hts::allts() %>%
-  timetk::tk_tbl() %>%
-  dplyr::mutate(Date = as.Date(paste0(index, "-07-01"))) %>%
-  dplyr::select(-c("Total", "Sex/female", "Sex/male", dplyr::contains("State/"))) %>%
-  tidyr::pivot_longer(-c("index", "Date"), names_to = "id") %>%
-  tidyr::separate(id, sep = " ", into = c("State", "Sex"), remove = FALSE) %>%
-  dplyr::filter(
-    Date >= "1985-07-01",
-    State %in% c("NSW", "VIC")
-  )
+inp_data <- zigzag_hierarchy_data(
+  tidyr::expand_grid(State = c("NSW", "VIC"), Sex = c("female", "male")),
+  1985:2003
+)
 
 inp_data_combos <- inp_data %>%
   dplyr::mutate(Combo = paste0(State, Sex))

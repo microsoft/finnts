@@ -468,7 +468,7 @@ series_process_main <- function(task, item, context, packages) {
 #' @noRd
 series_process_packages <- function(project_info) {
   base <- par_start(run_info = project_info, parallel_processing = NULL, num_cores = NULL, task_length = 1L)$packages
-  unique(c(base, "hts", "magrittr", "methods", "rsample", "finnts"))
+  unique(c(base, "magrittr", "methods", "rsample", "finnts"))
 }
 
 #' Summarize a crashed series' output

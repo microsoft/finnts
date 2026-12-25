@@ -1,7 +1,22 @@
+## Submission notes
+
+This release removes finnts' dependencies on `hts` and `feasts`.
+
+* `hts` fails to install on current CRAN check flavors (it no longer compiles
+  against RcppEigen 0.5) and is due to be fixed by 2027-01-09. finnts now
+  builds hierarchies and reconciles forecasts itself, with tests that compare
+  the results with recorded `hts` output.
+* `feasts` reaches `vecvec`, which has a CRAN deadline of 2026-12-21. finnts
+  now runs the KPSS stationarity test itself, with the same decisions.
+* finnts 0.7.0's Windows test and vignette errors came from the defunct
+  `purrr::cross_df()` inside `timetk::tk_augment_slidify()`. finnts no longer
+  calls that function, and its tests skip the comparison when purrr no longer
+  provides it.
+
 ## R CMD check results
 There were no ERRORs or WARNINGs.
 
-There were 3 NOTEs:
+There was 1 NOTE:
 
 * checking CRAN incoming feasibility ... NOTE
   Suggests or Enhances not in mainstream repositories:
@@ -13,21 +28,10 @@ There were 3 NOTEs:
   maintainer's CRAN-like r-universe repository declared in DESCRIPTION. Its
   optional use and the checks performed without it are described below.
 
-* checking package dependencies ... NOTE
-  Imports includes 41 non-default packages.
-  Importing from so many packages makes the package vulnerable to any of
-  them becoming unavailable.  Move as many as possible to Suggests and
-  use conditionally.
-
-  This package does leverage many outside packages. The main feature of this package is 
-  that it consolidates a lot of different models into one package to run them automatically. 
-  So having many required packages is important to the package.
-
-* checking for future file timestamps ... NOTE
-  unable to verify current time
-
-  The check host was unable to verify its current time. No future-dated
-  package files were reported.
+The check also reports, as INFO, that Imports includes 39 non-default
+packages. This package consolidates many forecasting models so they run
+automatically, so it needs these packages. This release drops `hts` and
+`feasts` and adds the recommended package `Matrix`.
 
 ## Optional suggested package
 

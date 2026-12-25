@@ -1195,12 +1195,12 @@ read_selection_hierarchy <- function(run_info, cache = NULL) {
   hierarchy
 }
 
-# Compare source-node meaning on surviving bottom identities, not generated HTS
+# Compare source-node meaning on surviving bottom identities, not generated hierarchy
 # labels or row positions. Return current source names whose surviving members
 # were reassigned. Removed members may disappear without changing an aggregate's
 # identity; reassignment of surviving members cannot.
 # Unchanged metadata avoids constructing summing matrices. Invalid hierarchy
-# metadata errors through the ordinary HTS constructor, never implies a match.
+# metadata errors through the ordinary hierarchy constructor, never implies a match.
 changed_update_hierarchy_sources <- function(previous, current) {
   if (identical(previous, current)) return(character())
   shared_bottoms <- intersect(previous$original_combos, current$original_combos)
@@ -1223,7 +1223,7 @@ hierarchy_membership <- function(hierarchy) {
     dimnames = list(NULL, hierarchy$original_combos))
   structure <- get_hts(stats::ts(bottom), hierarchy$nodes,
     if (is.matrix(hierarchy$nodes)) "grouped_hierarchy" else "standard_hierarchy")
-  summed <- hts::smatrix(structure)
+  summed <- hierarchy_summing_matrix(structure)
   if (nrow(summed) != length(hierarchy$hts_combos)) {
     stop("Update hierarchy source identities do not match its node structure.", call. = FALSE)
   }

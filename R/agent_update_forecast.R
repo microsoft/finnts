@@ -4212,15 +4212,15 @@ reconcile <- function(initial_fcst,
       weights <- reconciliation_weights(residuals_tbl, negative_forecast)
 
       if (forecast_approach == "standard_hierarchy") {
-        ts_combined <- data.frame(hts::combinef(ts,
+        ts_combined <- data.frame(reconcile_hierarchy(ts,
           nodes = hts_nodes, weights = weights,
-          keep = "bottom", nonnegative = !negative_forecast
+          nonnegative = !negative_forecast
         ))
         colnames(ts_combined) <- original_combo_list
       } else if (forecast_approach == "grouped_hierarchy") {
-        ts_combined <- data.frame(hts::combinef(ts,
+        ts_combined <- data.frame(reconcile_hierarchy(ts,
           groups = hts_nodes, weights = weights,
-          keep = "bottom", nonnegative = !negative_forecast
+          nonnegative = !negative_forecast
         ))
         colnames(ts_combined) <- original_combo_list
       }

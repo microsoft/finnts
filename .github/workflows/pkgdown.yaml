@@ -25,11 +25,10 @@ jobs:
           use-public-rspm: true
 
       # Install the pushed commit of finnts with its hard dependencies, failing if any install fails.
-      # The RcppEigen pin matches the hts workaround in R-CMD-check.yaml.
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           dependencies: '"hard"'
-          extra-packages: any::pkgdown, local::., RcppEigen@0.3.4.0.2
+          extra-packages: any::pkgdown, local::.
 
       - name: Build and deploy pkgdown site
         run: |

@@ -1,6 +1,6 @@
 Package: finnts
 Title: Microsoft Finance Time Series Forecasting Framework
-Version: 0.7.0.9027
+Version: 0.8.0
 Authors@R: 
     c(person(given = "Mike",
            family = "Tokic",
@@ -22,7 +22,6 @@ URL: https://microsoft.github.io/finnts/, https://github.com/microsoft/finnts
 BugReports: https://github.com/microsoft/finnts/issues
 License: MIT + file LICENSE
 Encoding: UTF-8
-LazyData: true
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3
 Additional_repositories:
@@ -36,7 +35,6 @@ Imports:
     doParallel,
     dplyr,
     earth,
-    feasts,
     foreach,
     forecast,
     fs,
@@ -46,11 +44,11 @@ Imports:
     glue, 
     glmnet,
     httr,
-    hts,
     jsonlite,
     kernlab,
     lubridate,
     magrittr,
+    Matrix,
     methods,
     parallel,
     parallelly (>= 1.42.0),

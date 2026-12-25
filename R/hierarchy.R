@@ -232,7 +232,7 @@ hierarchy_series_names <- function(input_data,
     dimnames = list(NULL, bottom_combos))
   hierarchical_object <- get_hts(stats::ts(bottom_level), hts_nodes, forecast_approach)
 
-  hts_node_names(colnames(hts::allts(hierarchical_object)))
+  hts_node_names(hierarchy_labels(hierarchical_object))
 }
 
 #' Return correct data frame format
@@ -253,28 +253,6 @@ adjust_df <- function(input_data,
     input_data
   } else {
     input_data %>% dplyr::collect()
-  }
-}
-
-#' Get the righ hierarchical data structure
-#'
-#' @param input_data initial historical data
-#' @param nodes hts info
-#' @param forecast_approach forecast approach
-#'
-#' @return transformed data frame with proper hierarchies
-#' @noRd
-get_hts <- function(input_data,
-                    nodes,
-                    forecast_approach) {
-  if (forecast_approach == "grouped_hierarchy") {
-    input_data %>%
-      hts::gts(groups = nodes) %>%
-      base::suppressMessages()
-  } else {
-    input_data %>%
-      hts::hts(nodes = nodes) %>%
-      base::suppressMessages()
   }
 }
 
@@ -339,11 +317,12 @@ check_mixed_missing_labels <- function(values, variable, include_nan = TRUE) {
 
 #' Grouped hierarchy structure
 #'
-#' Builds the group matrix passed to [hts::gts()]: one row per combo variable
+#' Builds the group matrix passed to `get_hts()`: one row per combo variable
 #' and one column per bottom series, in the row order of `input_data`.
 #' Missing combo values, including numeric `NaN`, are stored as the text label
-#' `"NA"`, matching the hts level names (for example `Leader_NA`);
-#' `hts::combinef()` cannot reconcile `NA` group labels. `NaN` is converted per
+#' `"NA"`, matching the hierarchy level names (for example `Leader_NA`), because
+#' group members are matched by value and a missing value matches nothing.
+#' `NaN` is converted per
 #' column so the result does not depend on other columns' types. The matrix
 #' keeps its original type when no value is missing. A column mixing missing
 #' values with literal `"NA"` text, or `NA` with `NaN`, stops with an error
@@ -353,7 +332,7 @@ check_mixed_missing_labels <- function(values, variable, include_nan = TRUE) {
 #' @param combo_variables combo variables
 #'
 #' @return group matrix, with rows reordered and an optional constant guard
-#'   row so [hts::gts()] builds its Total and Bottom levels
+#'   row so `get_hts()` builds its Total and Bottom levels
 #' @noRd
 get_grouped_nodes <- function(input_data,
                               combo_variables) {
@@ -376,11 +355,11 @@ get_grouped_nodes <- function(input_data,
     group_list[is.na(group_list)] <- "NA"
   }
 
-  # Reorder rows to avoid hts::gts() / GmatrixG() dimension mismatch.
-  # GmatrixG() conditionally skips adding a "Total" row when the first
-  # row is all-constant (all 1s after integer encoding), and skips a
-  # "Bottom" row when the last row encodes as seq(1, m). But gts()
-  # unconditionally expects both in rownames, causing a dimnames error.
+  # Reorder rows so get_hts() can add its Total and Bottom rows. Like the hts
+  # package it replaces (and whose saved structures must stay identical),
+  # get_hts() treats a first row that is all-constant (all 1s after integer
+  # encoding) as Total and a last row that encodes as seq(1, m) as Bottom,
+  # and rejects either for text group rows.
   # Fix: move a non-constant row to position 1, and a row whose encoding
   # != seq(1, m) to the last position. If no such row exists for the last
   # position, append a constant guard row.
@@ -426,10 +405,10 @@ get_grouped_nodes <- function(input_data,
 
     # If the last row still encodes as seq(1, m) (all rows have m unique
     # values), append a constant guard row. This encodes as rep(1, m) which
-    # is never seq(1, m) for m > 1, preventing GmatrixG from skipping the
-    # Bottom row. The guard row adds one aggregation level equivalent to
-    # Total; it is harmless during reconciliation (combinef keep="bottom"
-    # discards it) and is never seen in final output.
+    # is never seq(1, m) for m > 1, so get_hts() keeps its Bottom row. The
+    # guard row adds one aggregation level equivalent to Total; it is
+    # harmless during reconciliation (only bottom forecasts are kept) and is
+    # never seen in final output.
     last_row <- group_list[nrow(group_list), ]
     last_encodes_seq <- identical(
       as.integer(factor(last_row, levels = unique(last_row))),
@@ -511,22 +490,6 @@ get_standard_nodes <- function(input_data,
   }
 
   return(node_list)
-}
-
-#' Get the correct hts nodes
-#'
-#' @param hts_object hts_object
-#' @param forecast_approach forecast approach
-#'
-#' @return hierarchy structure
-#' @noRd
-get_hts_nodes <- function(hts_object,
-                          forecast_approach) {
-  if (forecast_approach == "grouped_hierarchy") {
-    suppressMessages(hts_object %>% hts::get_groups())
-  } else {
-    suppressMessages(hts_object %>% hts::get_nodes())
-  }
 }
 
 #' Calculate finite reconciliation weights with bounded nonnegative confidence
@@ -1043,15 +1006,15 @@ reconcile_hierarchical_data <- function(run_info,
             weights <- reconciliation_weights(residuals_tbl, negative_forecast)
 
             if (forecast_approach == "standard_hierarchy") {
-              ts_combined <- data.frame(hts::combinef(ts,
+              ts_combined <- data.frame(reconcile_hierarchy(ts,
                 nodes = hts_nodes, weights = weights,
-                keep = "bottom", nonnegative = !negative_forecast
+                nonnegative = !negative_forecast
               ))
               colnames(ts_combined) <- original_combo_list
             } else if (forecast_approach == "grouped_hierarchy") {
-              ts_combined <- data.frame(hts::combinef(ts,
+              ts_combined <- data.frame(reconcile_hierarchy(ts,
                 groups = hts_nodes, weights = weights,
-                keep = "bottom", nonnegative = !negative_forecast
+                nonnegative = !negative_forecast
               ))
               colnames(ts_combined) <- original_combo_list
             }
@@ -1260,15 +1223,15 @@ reconcile_hierarchical_data <- function(run_info,
             weights <- reconciliation_weights(residuals_tbl, negative_forecast)
 
             if (forecast_approach == "standard_hierarchy") {
-              ts_combined <- data.frame(hts::combinef(ts,
+              ts_combined <- data.frame(reconcile_hierarchy(ts,
                 nodes = hts_nodes, weights = weights,
-                keep = "bottom", nonnegative = !negative_forecast
+                nonnegative = !negative_forecast
               ))
               colnames(ts_combined) <- original_combo_list
             } else if (forecast_approach == "grouped_hierarchy") {
-              ts_combined <- data.frame(hts::combinef(ts,
+              ts_combined <- data.frame(reconcile_hierarchy(ts,
                 groups = hts_nodes, weights = weights,
-                keep = "bottom", nonnegative = !negative_forecast
+                nonnegative = !negative_forecast
               ))
               colnames(ts_combined) <- original_combo_list
             }
@@ -1494,7 +1457,7 @@ external_regressor_mapping <- function(data,
   return(regressor_mapping_tbl)
 }
 
-# Aggregate an additive level driver through HTS bottom membership, counting each
+# Aggregate an additive level driver through the hierarchy's bottom membership, counting each
 # source tuple once per node/date rather than distinct numeric values or all labels.
 # Preserve bottom observations and missing bottoms; aggregate missing-only dates
 # remain NA. source_level encodes column names with "---", not source values;
@@ -1506,8 +1469,7 @@ aggregate_hierarchy_regressor <- function(input_data, bottom_level_tbl, nodes,
                                           source_level, regressor) {
   object <- get_hts(stats::ts(as.matrix(bottom_level_tbl[, -1, drop = FALSE]),
     frequency = frequency_number), nodes, forecast_approach)
-  membership <- hts::smatrix(object)
-  node_names <- hts_node_names(colnames(hts::allts(object)))
+  node_names <- hts_node_names(hierarchy_labels(object))
   bottom_names <- colnames(bottom_level_tbl)[-1]
   source_columns <- strsplit(source_level, "---", fixed = TRUE)[[1]]
   source_keys <- dplyr::distinct(input_data[, source_columns, drop = FALSE])
@@ -1522,9 +1484,9 @@ aggregate_hierarchy_regressor <- function(input_data, bottom_level_tbl, nodes,
   source_values <- source_data %>%
     dplyr::filter(!is.na(.data[[regressor]])) %>%
     dplyr::distinct(dplyr::across(tidyselect::all_of(c("Date", source_id, regressor))))
-  aggregate_count <- nrow(membership) - length(bottom_names)
+  aggregate_count <- length(object$members)
   aggregates <- lapply(seq_len(aggregate_count), function(i) {
-    source_labels <- unique(labels[membership[i, ] != 0])
+    source_labels <- unique(labels[object$members[[i]]])
     values <- source_values %>%
       dplyr::filter(.data[[source_id]] %in% source_labels) %>%
       dplyr::group_by(Date) %>%
@@ -1542,8 +1504,9 @@ aggregate_hierarchy_regressor <- function(input_data, bottom_level_tbl, nodes,
 
 #' Name hierarchy series as finnts saves them
 #'
-#' Converts the column labels of an hts/gts object (for example `Total`,
-#' `Leader/A`, or a bottom combo such as `2024--X`) into the series names used
+#' Converts hierarchy series labels from `hierarchy_labels()` (for example
+#' `Total`, `Leader/A`, or a bottom combo such as `2024--X`) into the series
+#' names used
 #' for `hts_combos`, hierarchical data, and regressor joins. Labels are made
 #' syntactic and unique with [make.names()], exactly as `data.frame()` does, and
 #' then converted with `snakecase::to_any_case(case = "none")`, so existing
@@ -1552,8 +1515,8 @@ aggregate_hierarchy_regressor <- function(input_data, bottom_level_tbl, nodes,
 #' already maps to one string (for example `A B` and `A-B`) keep the existing
 #' behavior: later ones get a numeric suffix (`_1`) in hierarchy order.
 #'
-#' @param hts_labels character vector of `colnames(hts::allts(object))`, in
-#'   hierarchy order
+#' @param hts_labels character vector of hierarchy series labels from
+#'   `hierarchy_labels()`, in hierarchy order
 #'
 #' @return character vector of unique series names in the same order. Errors,
 #'   listing up to five conflicts, when snake-case cleanup maps different series
@@ -1620,7 +1583,7 @@ sum_hts_data <- function(bottom_level_tbl,
     return(hts_nodes_final)
   }
 
-  all_series <- hts::allts(hierarchical_object)
+  all_series <- hierarchy_all_series(hierarchical_object)
   node_names <- hts_node_names(colnames(all_series))
 
   hierarchical_tbl <- all_series %>%
@@ -1768,12 +1731,11 @@ summarize_standard_hierarchy <- function(original_combos, hts_combos, nodes) {
   dummy_data <- matrix(1, nrow = 1, ncol = n_bottom)
   colnames(dummy_data) <- original_combos
 
-  # Create HTS object
-  hts_obj <- hts::hts(dummy_data, nodes = nodes) %>%
-    suppressMessages()
+  # Create the hierarchy structure from the saved nodes
+  hierarchy <- get_hts(dummy_data, nodes, "standard_hierarchy")
 
   # Get the summing matrix (S matrix) which shows how bottom series aggregate
-  S <- hts::smatrix(hts_obj)
+  S <- hierarchy_summing_matrix(hierarchy)
 
   if (nrow(S) != length(hts_combos)) {
     stop(paste0("Mismatch between S matrix rows (", nrow(S), ") and hts_combos length (", length(hts_combos), ")"))
@@ -1952,12 +1914,11 @@ summarize_grouped_hierarchy <- function(original_combos, hts_combos, nodes) {
 
   # Process each grouping level in order
   for (group_level in group_levels) {
-    # Get unique group values for this level
+    # Group values in first-appearance order, the order of their labels in
+    # hts_combos. Text rows are saved as codes assigned in that order; numeric
+    # rows keep their values, which need not appear in ascending order.
     group_row <- nodes[group_level, ]
     unique_groups <- unique(group_row)
-
-    # Sort to ensure consistent ordering
-    unique_groups <- sort(unique_groups)
 
     for (group_val in unique_groups) {
       # Find which bottom series belong to this group

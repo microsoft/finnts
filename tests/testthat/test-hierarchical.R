@@ -410,7 +410,7 @@ prep_missing_label_hierarchy <- function(data, path) {
 }
 
 # Reconcile coherent hierarchy values with the grouped structure and the same
-# combinef options production uses; coherent input must return its bottoms.
+# reconciliation options production uses; coherent input must return its bottoms.
 expect_grouped_reconciles <- function(prepared) {
   hts_info <- prepared$hts_info
   values <- prepared$data %>%
@@ -418,9 +418,9 @@ expect_grouped_reconciles <- function(prepared) {
     tidyr::pivot_wider(names_from = Combo, values_from = Target) %>%
     dplyr::select(tidyselect::all_of(hts_info$hts_combos)) %>%
     as.matrix()
-  reconciled <- hts::combinef(stats::ts(values),
+  reconciled <- reconcile_hierarchy(stats::ts(values),
     groups = hts_info$nodes, weights = rep(1, ncol(values)),
-    keep = "bottom", nonnegative = TRUE
+    nonnegative = TRUE
   )
   bottom <- values[, (ncol(values) - length(hts_info$original_combos) + 1):ncol(values)]
   expect_true(all(is.finite(reconciled)))
@@ -467,6 +467,28 @@ test_that("grouped hierarchy labels missing numeric combo values as NA and recon
     dplyr::filter(Combo == "Leader_NA", Date == as.Date("2020-01-01"))
   expect_equal(leader_na$Target, 29)
   expect_grouped_reconciles(prepared)
+})
+
+test_that("grouped hierarchy summaries follow label order for numeric group values", {
+  # Bottoms are ordered by combo text, so numeric ids such as 10 and 2 can
+  # first appear in non-ascending order.
+  bottoms <- c("10--7", "10--3", "2--7", "2--3")
+  hierarchy <- get_hts(
+    stats::ts(matrix(1, 2, 4, dimnames = list(NULL, bottoms))),
+    rbind(Leader = c(10, 10, 2, 2), Product = c(7, 3, 7, 3)), "grouped_hierarchy"
+  )
+  combos <- hts_node_names(hierarchy_labels(hierarchy))
+  summary <- summarize_grouped_hierarchy(bottoms, combos, get_hts_nodes(hierarchy, "grouped_hierarchy"))
+
+  expect_identical(summary$Original_Combos[summary$Hierarchy_Level == "Leader_10"], "10--7, 10--3")
+  expect_identical(summary$Original_Combos[summary$Hierarchy_Level == "Product_3"], "10--3, 2--3")
+  for (node in seq_along(hierarchy$members)) {
+    expect_identical(
+      summary$Original_Combos[summary$Hierarchy_Level == combos[node]],
+      paste(bottoms[hierarchy$members[[node]]], collapse = ", "),
+      info = combos[node]
+    )
+  }
 })
 
 test_that("grouped nodes without missing values keep their original type", {
@@ -616,10 +638,11 @@ test_that("prep_hierarchical_data works with more than 10 combo variables", {
   expect_gt(nrow(result_data), 2 * n_dates)
 })
 
-# --- grouped hierarchy hts::gts() robustness tests ---
-# These tests verify which data layouts succeed or fail with hts::gts()
-# due to GmatrixG() conditionally skipping Total/Bottom rows while gts()
-# unconditionally expects them in rownames.
+# --- grouped hierarchy structure robustness tests ---
+# These tests verify which data layouts get_hts() accepts: like the hts package
+# it replaces, it treats an all-constant first group row as Total and a last
+# row encoding as seq(1, m) as Bottom, and rejects either for text rows, so
+# get_grouped_nodes() reorders rows or adds a guard row first.
 
 # Helper: build a minimal dataset ready for prep_hierarchical_data
 make_grouped_data <- function(combo_variables, grid, n_dates = 3) {
@@ -2286,13 +2309,12 @@ reconciliation_test_case <- function(path, forecast_approach, extreme = FALSE,
   colnames(bottom) <- c("A", "B", "C", "D")
   if (discontinued) bottom[, "A"] <- 0
   if (forecast_approach == "standard_hierarchy") {
-    structure <- hts::hts(stats::ts(bottom), nodes = list(2, c(2, 2)))
-    nodes <- hts::get_nodes(structure)
+    structure <- get_hts(stats::ts(bottom), list(2, c(2, 2)), forecast_approach)
   } else {
-    structure <- hts::gts(stats::ts(bottom), groups = rbind(c(1, 1, 2, 2), c(1, 2, 1, 2)))
-    nodes <- hts::get_groups(structure)
+    structure <- suppressMessages(get_hts(stats::ts(bottom), rbind(c(1, 1, 2, 2), c(1, 2, 1, 2)), forecast_approach))
   }
-  targets <- as.matrix(hts::aggts(structure))
+  nodes <- get_hts_nodes(structure, forecast_approach)
+  targets <- as.matrix(hierarchy_all_series(structure))
   combos <- c(paste0("aggregate_", seq_len(ncol(targets) - ncol(bottom))), colnames(bottom))
   colnames(targets) <- combos
   offsets <- if (extreme) c(1e-8, rep(1, ncol(targets) - 2), 100) else seq_len(ncol(targets)) / 10
@@ -2318,7 +2340,8 @@ reconciliation_test_case <- function(path, forecast_approach, extreme = FALSE,
   write_data(list(nodes = nodes, original_combos = colnames(bottom), hts_combos = combos),
     NULL, run_info, "object", "prep_data", "-hts_info")
   list(run_info = run_info, forecast = forecast, splits = splits, nodes = nodes,
-    combos = combos, bottom_combos = colnames(bottom), predictions = predictions)
+    combos = combos, bottom_combos = colnames(bottom), predictions = predictions,
+    summing = hierarchy_summing_matrix(structure))
 }
 
 test_that("all hierarchy routes use shared weights and preserve reconciled artifacts", {
@@ -2388,13 +2411,8 @@ test_that("all hierarchy routes use shared weights and preserve reconciled artif
         expect_true(all(vapply(remote_file_lists, identical, logical(1), remote_file_lists[[1]])))
       }
       if (route == "spark-arrow") expect_identical(driver_scans, 1L)
-      expected <- if (forecast_approach == "standard_hierarchy") {
-        hts::combinef(fixture$predictions, nodes = fixture$nodes, weights = calls[[1]]$weights,
-          keep = "bottom", nonnegative = TRUE)
-      } else {
-        hts::combinef(fixture$predictions, groups = fixture$nodes, weights = calls[[1]]$weights,
-          keep = "bottom", nonnegative = TRUE)
-      }
+      expected <- dense_reconcile_oracle(fixture$predictions, fixture$summing,
+        calls[[1]]$weights, nonnegative = TRUE)
       best <- original_read(fixture$run_info,
         path = paste0("/forecasts/", basename(artifact_test_path(fixture$run_info, "forecasts", "Best-Model", "-reconciled"))))
       expect_equal(nrow(best), 12)
@@ -2557,12 +2575,8 @@ test_that("discontinued nodes reconcile through Agent and ordinary hierarchy rou
           tidyr::pivot_wider(names_from = Combo, values_from = Forecast) %>%
           dplyr::arrange(Date)
         values <- as.matrix(bottom[, fixture$bottom_combos])
-        structure <- if (approach == "standard_hierarchy") {
-          hts::hts(stats::ts(values), nodes = fixture$nodes)
-        } else {
-          hts::gts(stats::ts(values), groups = fixture$nodes)
-        }
-        aggregates <- as.matrix(hts::aggts(structure))
+        structure <- suppressMessages(get_hts(stats::ts(values), fixture$nodes, approach))
+        aggregates <- as.matrix(hierarchy_all_series(structure))
         expect_equal(as.numeric(aggregates[, 1]), as.numeric(rowSums(values)), tolerance = 1e-8)
         expect_true(all(is.finite(aggregates)))
       }
@@ -2659,11 +2673,8 @@ test_that("mounted reconciliation re-reads forecasts without listing them again"
 reconciliation_test_solve <- function(forecasts, residuals, nodes = NULL, groups = NULL,
                                       negative_forecast = FALSE) {
   weights <- reconciliation_weights(residuals, negative_forecast)
-  console <- capture.output(
-    testthat::expect_warning(result <- hts::combinef(forecasts, nodes = nodes, groups = groups,
-      weights = weights, keep = "bottom", nonnegative = !negative_forecast), NA)
-  )
-  testthat::expect_false(any(grepl("slow zone", console, ignore.case = TRUE)))
+  testthat::expect_warning(result <- reconcile_hierarchy(forecasts, nodes = nodes, groups = groups,
+    weights = weights, nonnegative = !negative_forecast), NA)
   testthat::expect_true(all(is.finite(result)))
   if (!negative_forecast) testthat::expect_gte(min(result), -sqrt(.Machine$double.eps))
   as.matrix(data.frame(result))
@@ -2691,14 +2702,12 @@ reconciliation_test_topologies <- function() {
   )
   lapply(specifications, function(specification) {
     basis <- stats::ts(diag(specification$count))
-    structure <- suppressMessages(if (is.null(specification$groups)) {
-      hts::hts(basis, nodes = specification$nodes)
-    } else {
-      hts::gts(basis, groups = specification$groups)
-    })
-    summing <- t(as.matrix(hts::aggts(structure)))
-    list(count = specification$count, nodes = if (is.null(specification$groups)) hts::get_nodes(structure) else NULL,
-      groups = if (!is.null(specification$groups)) hts::get_groups(structure) else NULL,
+    approach <- if (is.null(specification$groups)) "standard_hierarchy" else "grouped_hierarchy"
+    structure <- suppressMessages(get_hts(basis,
+      if (is.null(specification$groups)) specification$nodes else specification$groups, approach))
+    summing <- t(as.matrix(hierarchy_all_series(structure)))
+    list(count = specification$count, nodes = if (is.null(specification$groups)) get_hts_nodes(structure, approach) else NULL,
+      groups = if (!is.null(specification$groups)) get_hts_nodes(structure, approach) else NULL,
       summing = summing)
   })
 }

@@ -1048,7 +1048,7 @@ This profile is local and univariate; custom nodes train on original-scale C1,
 while built-ins keep their usual settings. Simple averages and learned ensembles
 are allowed. Every candidate must cover
 every required node and forecast key. Missing coverage cannot be replaced by
-`snaive`, zero-filled or silently omitted. Existing hts mathematics and quality
+`snaive`, zero-filled or silently omitted. Existing reconciliation mathematics and quality
 selection are reused. Per-series routing, pooled/global hierarchy and Agent
 hierarchy remain later work. See the [hierarchy walkthrough](hierarchical-forecasting.html#reviewed-custom-rules)
 for explicit controls and the compatibility evidence matrix.
@@ -1184,7 +1184,7 @@ The selected candidate receives the existing `Best_Model = "Yes"` flag. A catcha
 3. Form the requested simple averages from eligible existing predictions, up to `max_model_average`. A non-finite component is not concealed by averaging with `na.rm = TRUE`.
 4. Evaluate the individual, learned-ensemble, and simple-average candidates on the same dates and actuals. Apply the accuracy allowance, then rank by risk, number of concerns, the supported seasonal-amplitude preference within ties, WMAPE, and stable model identifier.
 5. Mark the delivered winner `Best_Model = "Yes"`. If it is an average, save that exact combination in the existing average-model artifact. Otherwise rank just the eligible averages by the same policy and save the winner of that subset with `Best_Model = "No"`. This is not necessarily the lowest-WMAPE average. If no eligible average can be formed, there is no required average artifact.
-6. For hierarchical forecasts, pass the selected models at every prepared hierarchy node to the existing `hts` solver and publish its bottom-level result. Do not run another future-quality selection after reconciliation. Format intervals and any weekly-to-daily allocation using the existing output workflow.
+6. For hierarchical forecasts, pass the selected models at every prepared hierarchy node to the existing reconciliation solver and publish its bottom-level result. Do not run another future-quality selection after reconciliation. Format intervals and any weekly-to-daily allocation using the existing output workflow.
 
 Individual outputs remain available with their best-model flags, but only the selected simple average is retained, not every computed combination. Standard forecasting selects among models already run; a quality failure does not fit an additional model automatically.
 
@@ -1192,7 +1192,7 @@ On retry, Finn validates the combined saved outputs before reusing a winner. A `
 
 ## Reconciliation
 
-Quality-aware selection happens before reconciliation. Different hierarchy nodes can choose different models or averages. Finn reconciles that selected mixture with the existing `hts::combinef()` nodes/groups, residual weights, and nonnegative settings, then publishes the resulting bottom-level forecasts.
+Quality-aware selection happens before reconciliation. Different hierarchy nodes can choose different models or averages. Finn reconciles that selected mixture with the existing weighted least squares reconciliation (saved nodes/groups, residual weights, and nonnegative settings), then publishes the resulting bottom-level forecasts.
 
 There is no runtime plausibility scoring of reconciled future paths, no switch of the whole output to a uniform reconciled model family, and no replacement of individual bottom rows after the solve. Standard runs may still save per-model reconciled outputs for inspection, but those outputs are not automatically promoted by a post-reconciliation quality ranker. An outer Agent reconciliation solves its selected mixture directly.
 
@@ -1338,7 +1338,7 @@ gates, retuning rules and coherent-global-run policy remain unchanged.
 
 ## Evidence and limitations
 
-Developer tests compare two paths on the same fake candidate outputs: accuracy-only selection followed by real `hts`, and quality-aware selection/averaging followed by real `hts`. Held-out future truth is used only by the tests, never supplied to the selector. They measure bottom-level error and shape, including effects on uninjected siblings. Small regressions run with package tests; broader stress and full-catalogue averaging timings are separate developer experiments.
+Developer tests compare two paths on the same fake candidate outputs: accuracy-only selection followed by real reconciliation, and quality-aware selection/averaging followed by real reconciliation. Held-out future truth is used only by the tests, never supplied to the selector. They measure bottom-level error and shape, including effects on uninjected siblings. Small regressions run with package tests; broader stress and full-catalogue averaging timings are separate developer experiments.
 
 A separate bounded, in-memory corner-test matrix checks exact prediction keys, signed/zero/missing-actual accuracy, threshold boundaries, seasonal alignment, optional-score ties, weekly group isolation, and replacement-selector contracts. Fixed-seed cases also check independent accuracy and ranking expectations, row-order invariance, and the inability of a hard-invalid candidate to displace a valid winner. These tests do not fit forecast models or run additional reconciliation, and passing them is not proof that every possible input or future regime change is handled correctly.
 

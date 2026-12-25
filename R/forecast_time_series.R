@@ -57,7 +57,8 @@
 #'   future this could evolve to other areas like optimizing for interpretability over accuracy.
 #' @param forecast_approach How the forecast is created. The default of 'bottoms_up' trains models for each individual
 #'   time series. 'grouped_hierarchy' creates a grouped time series to forecast at while 'standard_hierarchy' creates
-#'   a more traditional hierarchical time series to forecast, both based on the hts package.
+#'   a more traditional hierarchical time series to forecast. Both reconcile forecasts to the bottom level with weighted
+#'   least squares, the method finnts used from the hts package before version 0.8.0.
 #' @param parallel_processing Default of NULL runs no parallel processing and
 #'   forecasts each individual time series one after another. 'local_machine'
 #'   leverages all cores on current machine Finn is running on. 'spark'

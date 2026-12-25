@@ -63,8 +63,8 @@ custom_model_allowed_packages <- function() {
     "boot", "class", "cluster", "codetools", "foreign", "KernSmooth", "lattice",
     "MASS", "Matrix", "mgcv", "nlme", "nnet", "rpart", "spatial", "survival",
     "callr", "cli", "Cubist", "dials", "digest", "doParallel", "dplyr", "earth",
-    "feasts", "foreach", "forecast", "fs", "future", "future.apply", "generics", "glue", "glmnet",
-    "httr", "hts", "jsonlite", "kernlab", "lubridate", "magrittr", "parallelly", "parsnip",
+    "foreach", "forecast", "fs", "future", "future.apply", "generics", "glue", "glmnet",
+    "httr", "jsonlite", "kernlab", "lubridate", "magrittr", "parallelly", "parsnip",
     "purrr", "recipes", "rlang", "rsample", "rules", "snakecase", "stringr",
     "tibble", "tidyr", "tidyselect", "timetk", "tune", "vroom", "workflows", "yardstick",
     "arrow", "AzureStor", "Boruta", "caret", "corrr", "ellmer", "energy", "knitr",
@@ -256,8 +256,13 @@ validate_custom_model_definition <- function(definition) {
   # The shared eligibility boundary mirrors DESCRIPTION plus R base/recommended packages.
   # A contract test checks every declared dependency so changes cannot drift.
   allowed_packages <- custom_model_allowed_packages()
-  if (!all(definition$packages %in% allowed_packages)) {
-    stop("Custom model packages must already be declared by FinnTS or supplied with R.", call. = FALSE)
+  disallowed <- setdiff(definition$packages, allowed_packages)
+  if (length(disallowed)) {
+    stop(
+      "Custom model packages must already be declared by FinnTS or supplied with R; not allowed: ",
+      paste(disallowed, collapse = ", "), ".",
+      call. = FALSE
+    )
   }
   for (field in c("parent_version", "version_id")) {
     value <- definition[[field]]
