@@ -1173,6 +1173,8 @@ Standard and iterative forecasts, and fresh default forecasts for both new serie
 
 Fallback ordering is the number of distinct failed plausibility checks, maximum normalized failure severity (including magnitude beyond the existing bound), backtest WMAPE, then stable model ID. Unlike normal selection, this last-resort ranking is not restricted to the accuracy shortlist. Applicable soft checks are assessed even on usable extreme forecasts, so a previously skipped zero risk cannot make an extreme forecast look safe. Normal successful selections and their seasonal-fidelity preference remain unchanged.
 
+When a fresh default reruns the fallback only because its eligible winner has soft concerns, the fallback reconsiders eligible candidates only. A candidate that failed a hard check, such as a catastrophic backtest magnitude, is never traded for an eligible winner, even when its own future path looks clean; it can be selected only when no candidate is eligible.
+
 The selected candidate receives the existing `Best_Model = "Yes"` flag. A catchable `finnts_forecast_selection_fallback` warning names the series, model, and concerns; parallel workers relay this warning to the caller. No extra models are fitted, no predictions are fabricated, and strictly rejected components are not introduced into averages or learned ensembles. Fallback evidence stays in memory: there are no new saved columns, status values, attributes, or tracking files. Existing forecast, accuracy and best-run values reflect the actual selected result.
 
 ## Standard forecasts and saved averages

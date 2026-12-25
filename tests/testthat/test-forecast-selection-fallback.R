@@ -62,6 +62,46 @@ test_that("normal selection stays unchanged and fresh defaults can rank soft-onl
   expect_identical(fallback$fallback_id, "safer")
 })
 
+test_that("clean-selection fallback never trades an eligible winner for a catastrophic back-test", {
+  # One soft concern on the accurate model vs one catastrophic back-test reason
+  # with a clean future: equal issue counts, and the blow-up's future risk is
+  # near zero, so ranking the whole pool used to ship the 10,000% WMAPE model.
+  fixture <- make_selection_case(actuals = 100 + seq_len(36) %% 5,
+    futures = list(accurate = rep(160, 6), blowup = rep(102, 6)),
+    errors = c(accurate = 0.02, blowup = 100))
+  fixture$context$allow_plausibility_fallback <- TRUE
+  fixture$context$require_clean_selection <- TRUE
+  rankings <- do.call(evaluate_forecast_candidates, fixture)
+  accurate <- rankings[rankings$Model_ID == "accurate", ]
+  blowup <- rankings[rankings$Model_ID == "blowup", ]
+  expect_true(accurate$Eligible)
+  expect_identical(accurate$Reasons[[1]], "level_deviation")
+  expect_false(blowup$Eligible)
+  expect_identical(blowup$Reasons[[1]], "catastrophic_magnitude")
+  expect_lt(blowup$Risk, accurate$Risk)
+  for (order in list(1:2, 2:1)) {
+    result <- rank_forecast_candidates(rankings[order, ], allow_plausibility_fallback = TRUE,
+      require_clean_selection = TRUE)
+    expect_identical(result$selected_id, "accurate")
+  }
+  selection <- do.call(select_forecast_candidate, fixture)
+  expect_identical(selection$selected_id, "accurate")
+  expect_warning(warn_forecast_fallback(selection, "Synthetic"), "level_deviation",
+    class = "finnts_forecast_selection_fallback")
+})
+
+test_that("clean-selection fallback still admits catastrophic paths when nothing is eligible", {
+  fixture <- make_selection_case(actuals = 100 + seq_len(36) %% 5,
+    futures = list(blowup = rep(102, 6), wild = rep(30000, 6)),
+    errors = c(blowup = 100, wild = 0.01))
+  fixture$context$allow_plausibility_fallback <- TRUE
+  fixture$context$require_clean_selection <- TRUE
+  result <- do.call(select_forecast_candidate, fixture)
+  expect_false(any(result$rankings$Eligible))
+  expect_identical(result$selected_id, "blowup")
+  expect_identical(result$fallback_id, "blowup")
+})
+
 test_that("finalization stamps a fallback without adding saved fields and restart does not refit", {
   local_mocked_bindings(
     par_start = function(...) list(cl = NULL, packages = character(), foreach_operator = foreach::`%do%`),

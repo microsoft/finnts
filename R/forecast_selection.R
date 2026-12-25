@@ -649,6 +649,11 @@ forecast_fallback_candidates <- function(rankings) {
 # Rank normally first. Explicit fallback may select a structurally usable path
 # by issue count, severity, accuracy, then stable ID, without an accuracy window.
 # require_clean_selection is only for fresh defaults' stricter acceptance gate.
+# When strict ranking already found an eligible selection, the fallback only
+# reconsiders eligible rows: a candidate that failed a hard check (for example
+# a catastrophic back-test magnitude with a clean future, whose one reason and
+# near-zero future risk would otherwise outrank an accurate eligible model with
+# one soft concern) enters the pool only when nothing is eligible.
 # fallback_id is transient evidence, never an artifact column or quality waiver.
 rank_forecast_candidates <- function(rankings, allow_plausibility_fallback = FALSE,
                                       require_clean_selection = FALSE) {
@@ -677,7 +682,9 @@ rank_forecast_candidates <- function(rankings, allow_plausibility_fallback = FAL
   chosen <- match(selected_id, rankings$Model_ID)
   if (allow_plausibility_fallback && (is.na(selected_id) ||
       (require_clean_selection && !isTRUE(rankings$Violations[chosen] == 0)))) {
-    candidates <- rankings[forecast_fallback_candidates(rankings), , drop = FALSE]
+    pool <- forecast_fallback_candidates(rankings)
+    if (!is.na(selected_id)) pool <- pool & rankings$Eligible %in% TRUE
+    candidates <- rankings[pool, , drop = FALSE]
     if (nrow(candidates)) {
       issues <- vapply(candidates$Reasons, function(reasons) length(unique(reasons)), integer(1))
       winner <- order(issues, candidates$Risk, candidates$WMAPE, candidates$Model_ID,

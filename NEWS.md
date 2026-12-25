@@ -89,6 +89,8 @@
 
 ## Bug Fixes
 
+- Fresh default forecasts no longer replace an accurate eligible model with one whose backtest failed catastrophically.
+  - Such models remain a last-resort fallback only when no candidate passes the hard checks.
 - Multistep `svm-poly` now tunes its polynomial degree as a whole number from 1 to 3, as the regular `svm-poly` does.
   - Fractional degrees could make it return non-finite forecasts, so the model failed with "model is missing future forecast".
   - Earlier saved fits and grids refit with the degree truncated to a whole number, as kernlab trained them.
